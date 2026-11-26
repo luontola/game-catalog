@@ -9,8 +9,8 @@
                  [metosin/ring-http-response "0.9.5"]
                  [mount "0.1.24"]
                  [org.apache.commons/commons-lang3 "3.22.0"]
-                 [org.clojure/clojure "1.12.6"]
-                 [org.clojure/tools.logging "1.3.1"]
+                 [org.clojure/clojure "1.12.7"]
+                 [org.clojure/tools.logging "1.3.2"]
                  [org.jsoup/jsoup "1.24.1"]
                  [ring "1.15.6"]
                  [ring-logger "1.1.1"]
@@ -46,7 +46,7 @@
                        :aot :all
                        :uberjar-name "game-catalog.jar"}
 
-             :dev {:dependencies [[com.microsoft.playwright/playwright "1.64.0"]
+             :dev {:dependencies [[com.microsoft.playwright/playwright "1.65.1"]
                                   [etaoin "1.1.43"]
                                   [lambdaisland/kaocha "1.91.1392"]
                                   [ring/ring-devel "1.15.6"]

@@ -2,4 +2,4 @@
 set -euxo pipefail
 
 lein uberjar
-docker build -t game-catalog:latest .
+docker build --pull -t game-catalog:latest .
