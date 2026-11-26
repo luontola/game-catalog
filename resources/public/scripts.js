@@ -4,6 +4,9 @@
 // keydown listener must run before the reference picker's keydown listener.
 // A module runs after the modules which it imports, so reference-picker.js
 // runs before errors.js also if errors.js is imported first.
+// htmx is first, so that its listeners run before ours, and it sets window.htmx.
+// dist/htmx.esm.js from the htmx.org npm package
+import './js/vendor/htmx-4.0.2.esm.js'
 import './js/edit-mode.js'
 import './js/keyboard-navigation.js'
 import './js/history-focus.js'
