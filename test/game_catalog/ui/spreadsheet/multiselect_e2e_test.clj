@@ -1,6 +1,7 @@
 (ns ^:slow game-catalog.ui.spreadsheet.multiselect-e2e-test
   (:require [clojure.test :refer :all]
             [game-catalog.data.db :as db]
+            [game-catalog.infra.assets :as assets]
             [game-catalog.infra.html :as infra.html]
             [game-catalog.testing.browser :as browser]
             [game-catalog.testing.html :as html]
@@ -61,8 +62,7 @@
       (wait-for-edit-mode)
 
       (let [select (browser/locator "tr.editing select[name='thing/multiy']")]
-        (is (some? (.getAttribute select "multiple")))
-        (is (= "1" (.getAttribute select "size"))))
+        (is (some? (.getAttribute select "multiple"))))
 
       (reset! browser/*request-log [])
       (.evaluate browser/*page* "
@@ -95,6 +95,11 @@
 ;; FIXME: fails on Firefox, because after select.showPicker() the select doesn't match
 ;;        the :open selector, so the test thinks that the dropdown did not open
 ;; FIXME: fails on WebKit, because its select elements have no showPicker function
+;;
+;; The underlying reason is that Firefox and WebKit don't render <select multiple size="1">
+;; as a dropdown, but as a list box, so there is no dropdown to test. These browsers
+;; can pass this test only after they add the dropdown, as Chrome did.
+;; The list box is tested in multiselect-list-box-size-test.
 (deftest multiselect-dropdown-test
   (let [keyboard (.keyboard browser/*page*)
         row (browser/locator "tr.editing")
@@ -137,3 +142,42 @@
 
       (is (= [{:method "POST", :path "/spreadsheet/things/1/save"}]
              @browser/*request-log)))))
+
+(deftest multiselect-dropdown-detection-test
+  (browser/navigate! "/")
+  (let [detected? (.evaluate browser/*page* "url => import(url).then(m => m.supportsMultiselectDropdown())"
+                             (assets/url "/js/multiselect.js"))]
+    (.evaluate browser/*page* "() => {
+                                 const select = document.createElement('select')
+                                 select.id = 'test-select'
+                                 select.multiple = true
+                                 select.size = 1
+                                 select.append(new Option('a'), new Option('b'))
+                                 document.body.prepend(select)
+                               }")
+    (.click (browser/locator "#test-select"))
+    (let [dropdown-opened? (.evaluate browser/*page* "() => {
+                                                        try {
+                                                          return document.getElementById('test-select').matches(':open')
+                                                        } catch {
+                                                          return false // the browser doesn't support :open
+                                                        }
+                                                      }")]
+      (testing "detects whether the browser renders <select multiple size=1> as a dropdown"
+        (is (= dropdown-opened? detected?))))))
+
+(deftest multiselect-list-box-size-test
+  (db/init-collection! :things [{:entity/id "1"
+                                 :thing/name "Example"
+                                 :thing/multiy ["Foo"]}])
+  (browser/navigate! "/")
+  (.dblclick (browser/locator "td.column-multiselect:text-is('Foo')"))
+  (wait-for-edit-mode)
+  (let [dropdown? (.evaluate browser/*page* "url => import(url).then(m => m.supportsMultiselectDropdown())"
+                             (assets/url "/js/multiselect.js"))
+        size (.evaluate (browser/locator "tr.editing select[name='thing/multiy']") "el => el.size")]
+    (if dropdown?
+      (testing "the dropdown is kept"
+        (is (= 1 size)))
+      (testing "without the dropdown, the list box shows all the options, when there are only a few"
+        (is (= 3 size))))))
