@@ -48,7 +48,7 @@ function requestFailed(e, message) {
             delete element.dataset.busy
         }
         // The references which were being removed are not removed
-        for (const input of row.querySelectorAll('.pill > input:disabled')) {
+        for (const input of row.querySelectorAll('[reference-item] > input:disabled')) {
             input.disabled = false
         }
         // The picker would hide the error message, and the pick did not succeed

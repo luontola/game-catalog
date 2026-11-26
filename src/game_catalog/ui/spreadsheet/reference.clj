@@ -123,7 +123,8 @@
 (defn pill [{:keys [column form-id focus-item] :as ctx} {:keys [id label tooltip missing?]}]
   (let [label (if missing? id label)]
     (h/html
-      [:span.pill {:class (when missing? "missing")
+      [:span.pill {:reference-item true
+                   :class (when missing? "missing")
                    :title (if missing? "Missing reference" tooltip)}
        [:input {:type "hidden"
                 :form form-id
@@ -269,10 +270,10 @@
                                    :editor-entry-point true
                                    :can-exit-edit-mode true
                                    :id (button-id ctx "add")
-                                   :autofocus focus?})
-       (if replace?
-         [:span {:role "img", :aria-label "Replace"} "⇄"]
-         [:span {:role "img", :aria-label "Add"} "+"])]
+                                   :autofocus focus?
+                                   :aria-label (if replace? "Replace" "Add")})
+       [:span {:aria-hidden "true"}
+        (if replace? "⇄" "+")]]
       (when picker-results
         (picker ctx)))))
 

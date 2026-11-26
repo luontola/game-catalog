@@ -14,7 +14,7 @@ document.addEventListener('htmx:config:request', (e) => {
         e.preventDefault()
         return
     }
-    const pill = e.target.closest('.pill')
+    const pill = e.target.closest('[reference-item]')
     if (pill) {
         // The reference is being removed. The user's next actions must not send
         // it to the server again, because that would add the reference back.
@@ -43,7 +43,7 @@ export function closeReferencePicker(dialog) {
     const editor = dialog.closest('.reference-editor')
     // The picker is used only once. Removing an open dialog also closes it.
     dialog.remove()
-    editor?.querySelector('.pill-button').focus()
+    editor?.querySelector('[editor-entry-point]').focus()
 }
 
 const pickerOption = '.reference-results tbody tr, .reference-results .reference-create'

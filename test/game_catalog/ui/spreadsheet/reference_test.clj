@@ -119,23 +119,23 @@
     (reference/editor (merge {:config config, :entity {:entity/id "t1"}, :column column, :form-id "things-form-1"} ctx))))
 
 (defn- pills [^Document doc]
-  (->> (.select doc ".pill")
+  (->> (.select doc "[reference-item]")
        (mapv (fn [^Element pill]
                (let [input (.selectFirst pill "input[type=hidden]")]
                  (cond-> {:value (.attr input "value")
                           :text (.text pill)}
                    (.hasAttr pill "title") (assoc :title (.attr pill "title"))))))))
 
-(defn- icons [^Document doc]
-  (->> (.select doc ".pill-button [role=img]")
-       (mapv (fn [^Element icon]
-               (.attr icon "aria-label")))))
+(defn- add-button-labels [^Document doc]
+  (->> (.select doc "[editor-entry-point]")
+       (mapv (fn [^Element button]
+               (.attr button "aria-label")))))
 
 (deftest editor-test
   (testing "multiple references:"
     (let [doc (render-editor {:value ["w3" "w1"], :focus? true})
           hidden (.selectFirst doc ".reference-editor > input[type=hidden]")
-          button (.selectFirst doc ".pill-button")]
+          button (.selectFirst doc "[editor-entry-point]")]
       (testing "an empty hidden value lets removing all references be saved"
         (is (= "things-form-1" (.attr hidden "form")))
         (is (= "thing/widgets" (.attr hidden "name")))
@@ -146,31 +146,31 @@
                 {:value "w3", :text "Gazonk ×"}]
                (pills doc)))
         (is (= ["things-form-1" "things-form-1"]
-               (mapv #(.attr ^Element % "form") (.select doc ".pill input"))))
+               (mapv #(.attr ^Element % "form") (.select doc "[reference-item] > input"))))
         (is (= ["thing/widgets" "thing/widgets"]
-               (mapv #(.attr ^Element % "name") (.select doc ".pill input")))))
+               (mapv #(.attr ^Element % "name") (.select doc "[reference-item] > input")))))
 
       (testing "each pill has a remove button"
         (is (= ["Remove Foo" "Remove Gazonk"]
-               (mapv #(.attr ^Element % "aria-label") (.select doc ".pill-remove"))))
+               (mapv #(.attr ^Element % "aria-label") (.select doc "[reference-item] button"))))
         (is (= ["button" "button"]
-               (mapv #(.attr ^Element % "type") (.select doc ".pill-remove")))))
+               (mapv #(.attr ^Element % "type") (.select doc "[reference-item] button")))))
 
       (testing "the add button is the entry point, so it gets the focus"
         (is (.hasAttr button "editor-entry-point"))
         (is (.hasAttr button "autofocus"))
         (is (= "button" (.attr button "type")))
-        (is (= ["Add"] (icons doc))))))
+        (is (= ["Add"] (add-button-labels doc))))))
 
   (testing "no references"
     (let [doc (render-editor {:value []})]
       (is (empty? (pills doc)))
-      (is (not (.hasAttr (.selectFirst doc ".pill-button") "autofocus")))))
+      (is (not (.hasAttr (.selectFirst doc "[editor-entry-point]") "autofocus")))))
 
   (testing "the buttons save the row and render the editor again, through the request queue of the row's form"
     (let [doc (render-editor {:value ["w1"]})
-          add-button (.selectFirst doc ".pill-button")
-          remove-button (.selectFirst doc ".pill-remove")]
+          add-button (.selectFirst doc "[editor-entry-point]")
+          remove-button (.selectFirst doc "[reference-item] button")]
       (is (= "/spreadsheet/things/t1/reference-picker" (.attr add-button "hx-post")))
       (is (= {:column "thing/widgets"} (json/read-value (.attr add-button "hx-vals"))))
       (is (= "/spreadsheet/things/t1/save-reference" (.attr remove-button "hx-post")))
@@ -200,8 +200,8 @@
   (testing "single reference: the button replaces the value instead of adding to it"
     (let [doc (render-editor {:column single-column, :value "w2"})]
       (is (= [{:value "w2", :text "Bar ×"}] (pills doc)))
-      (is (= ["Replace"] (icons doc))))
-    (is (= ["Add"] (icons (render-editor {:column single-column, :value nil})))))
+      (is (= ["Replace"] (add-button-labels doc))))
+    (is (= ["Add"] (add-button-labels (render-editor {:column single-column, :value nil})))))
 
   (testing "the buttons have IDs, so that the focus can stay on a button when the editor is rendered again"
     (let [doc (render-editor {:value ["w3" "w1"]})]
@@ -219,7 +219,7 @@
       (is (= [{:value "w1", :text "Foo ×", :title "Size 1"}
               {:value "w404", :text "w404 ×", :title "Missing reference"}]
              (pills doc)))
-      (is (.hasClass (.selectFirst doc ".pill:last-of-type") "missing")))))
+      (is (.hasClass (.last (.select doc "[reference-item]")) "missing")))))
 
 (deftest search-test
   (let [ctx {:config config, :column column}

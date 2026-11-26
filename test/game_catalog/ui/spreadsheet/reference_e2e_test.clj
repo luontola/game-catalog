@@ -7,8 +7,8 @@
             [game-catalog.ui.layout :as layout]
             [game-catalog.ui.spreadsheet :as spreadsheet]
             [game-catalog.ui.spreadsheet.reference :as reference])
-  (:import (com.microsoft.playwright Keyboard Locator Locator$WaitForOptions Page$WaitForConditionOptions Page$WaitForFunctionOptions Route TimeoutError)
-           (com.microsoft.playwright.options WaitForSelectorState)
+  (:import (com.microsoft.playwright Keyboard Locator Locator$GetByRoleOptions Locator$WaitForOptions Page$WaitForConditionOptions Page$WaitForFunctionOptions Route TimeoutError)
+           (com.microsoft.playwright.options AriaRole WaitForSelectorState)
            (java.util.function Consumer)))
 
 (def things-config
@@ -248,9 +248,10 @@
 (def ^:private opened-picker {:method "POST", :path "/spreadsheet/things/1/reference-picker"})
 (def ^:private saved-reference {:method "POST", :path "/spreadsheet/things/1/save-reference"})
 
-(defn- visible-icons [^Locator cell]
-  (mapv #(.getAttribute ^Locator % "aria-label")
-        (.all (.locator cell ".pill-button [role=img]:visible"))))
+(defn- button ^Locator [^Locator cell ^String name]
+  (.getByRole cell AriaRole/BUTTON (-> (Locator$GetByRoleOptions.)
+                                       (.setName name)
+                                       (.setExact true))))
 
 (defn- has-focus-soon?
   "The server renders the reference editor's buttons again after every change
@@ -269,7 +270,7 @@
 (defn- wait-for-pills
   "Waits until the cell has the expected pills, and returns the cell's pills."
   [^Locator cell expected]
-  (let [pills #(vec (.allTextContents (.locator cell ".reference-editor > .pill")))]
+  (let [pills #(vec (.allTextContents (.locator cell "[reference-item]")))]
     (try
       (.waitForCondition browser/*page*
                          #(= expected (pills))
@@ -289,32 +290,31 @@
         ref-cell (.locator row ":scope > td.column-reference >> nth=1")]
 
     (testing "the referred entities are pills, and the add button has the focus"
-      (is (= ["Bravo×" "Charlie×"] (vec (.allTextContents (.locator refs-cell ".reference-editor > .pill")))))
-      (is (has-focus-soon? (.locator refs-cell ".pill-button")) (browser/focused-element)))
+      (is (= ["Bravo×" "Charlie×"] (vec (.allTextContents (.locator refs-cell "[reference-item]")))))
+      (is (has-focus-soon? (button refs-cell "Add")) (browser/focused-element)))
 
     (testing "the button of a single-value column shows the replace icon when it has a value"
-      (is (= ["Replace"] (visible-icons ref-cell))))
+      (is (.isVisible (button ref-cell "Replace"))))
 
     (testing "Enter on a remove button removes the pill, saves the row, and does not exit edit mode"
       (press! "Shift+Tab")
-      (is (browser/has-focus? (.locator refs-cell ".pill-remove[aria-label='Remove Charlie']")) (browser/focused-element))
+      (is (browser/has-focus? (button refs-cell "Remove Charlie")) (browser/focused-element))
       (press! "Enter")
       (is (= ["Bravo×"] (wait-for-pills refs-cell ["Bravo×"])))
       (is (= {:thing/refs ["2"]} (select-keys (db/get-by-id :things "1") [:thing/refs])))
       (is (= [saved-reference] (post-requests)))
-      (is (has-focus-soon? (.locator refs-cell ".pill-button")) (browser/focused-element)))
+      (is (has-focus-soon? (button refs-cell "Add")) (browser/focused-element)))
 
     (testing "clicking a remove button removes the pill, saves the row, and does not exit edit mode"
-      (.click (.locator ref-cell ".pill-remove"))
+      (.click (button ref-cell "Remove Bravo"))
       (is (= [] (wait-for-pills ref-cell [])))
-      (is (has-focus-soon? (.locator ref-cell ".pill-button")) (browser/focused-element))
+      (is (has-focus-soon? (button ref-cell "Add")) (browser/focused-element))
       (is (= {:thing/ref nil} (select-keys (db/get-by-id :things "1") [:thing/ref])))
       (is (= [saved-reference saved-reference] (post-requests))))
 
     (testing "the server renders the button of a single-value column with the add icon when it has no value"
-      (.waitFor (.locator ref-cell ".pill-button [aria-label='Add']"))
-      (is (= ["Add"] (visible-icons ref-cell)))
-      (is (has-focus-soon? (.locator ref-cell ".pill-button")) (browser/focused-element))
+      (.waitFor (button ref-cell "Add"))
+      (is (has-focus-soon? (button ref-cell "Add")) (browser/focused-element))
       (is (= 1 (.count row))))
 
     (testing "exiting edit mode keeps the removals"
@@ -401,8 +401,8 @@
     (testing "Enter adds the highlighted entity, closes the picker, and saves the row"
       (press! "Enter")
       (wait-for-picker-closed)
-      (is (= ["Bravo×" "Charlie×" "Delta×"] (vec (.allTextContents (.locator refs-cell ".reference-editor > .pill")))))
-      (is (has-focus-soon? (.locator refs-cell ".pill-button")) (browser/focused-element))
+      (is (= ["Bravo×" "Charlie×" "Delta×"] (vec (.allTextContents (.locator refs-cell "[reference-item]")))))
+      (is (has-focus-soon? (button refs-cell "Add")) (browser/focused-element))
       (is (= {:thing/refs ["2" "3" "4"]} (wait-for-saved {:thing/refs ["2" "3" "4"]}))))
 
     (testing "Escape closes the picker, but does not exit edit mode"
@@ -411,36 +411,36 @@
              (wait-for-picker-results "Name Refs Ref Alfa Bravo, Charlie, Delta Bravo")))
       (press! "Escape")
       (wait-for-picker-closed)
-      (is (has-focus-soon? (.locator refs-cell ".pill-button")) (browser/focused-element))
+      (is (has-focus-soon? (button refs-cell "Add")) (browser/focused-element))
       (is (= 1 (.count row)))
       (is (= 0 (.count (browser/locator "dialog")))
           "the closed picker is removed from the page"))
 
     (testing "clicking outside the picker closes it, but does not exit edit mode"
-      (.click (.locator refs-cell ".pill-button"))
+      (.click (button refs-cell "Add"))
       (wait-for-picker-results "Name Refs Ref Alfa Bravo, Charlie, Delta Bravo")
       (.click (.mouse browser/*page*) 1 1)
       (wait-for-picker-closed)
-      (is (has-focus-soon? (.locator refs-cell ".pill-button")) (browser/focused-element))
+      (is (has-focus-soon? (button refs-cell "Add")) (browser/focused-element))
       (is (= 1 (.count row))))
 
     (testing "the close button closes the picker, but does not exit edit mode"
-      (.click (.locator refs-cell ".pill-button"))
+      (.click (button refs-cell "Add"))
       (wait-for-picker-results "Name Refs Ref Alfa Bravo, Charlie, Delta Bravo")
       (is (= "Search Refs" (.getAttribute search "placeholder")))
       (.click (browser/locator ".reference-picker[open] .reference-picker-close"))
       (wait-for-picker-closed)
-      (is (has-focus-soon? (.locator refs-cell ".pill-button")) (browser/focused-element))
+      (is (has-focus-soon? (button refs-cell "Add")) (browser/focused-element))
       (is (= 1 (.count row))))
 
     (testing "clicking a result in a single-value column replaces the value, and saves the row"
-      (.click (.locator ref-cell ".pill-button"))
+      (.click (button ref-cell "Replace"))
       (is (= "Name Refs Ref Alfa Bravo, Charlie, Delta Bravo Charlie Delta"
              (wait-for-picker-results "Name Refs Ref Alfa Bravo, Charlie, Delta Bravo Charlie Delta")))
       (.click (browser/locator ".reference-picker[open] tr:has(td:text-is('Charlie'))"))
       (wait-for-picker-closed)
-      (is (= ["Charlie×"] (vec (.allTextContents (.locator ref-cell ".reference-editor > .pill")))))
-      (is (has-focus-soon? (.locator ref-cell ".pill-button")) (browser/focused-element))
+      (is (= ["Charlie×"] (vec (.allTextContents (.locator ref-cell "[reference-item]")))))
+      (is (has-focus-soon? (button ref-cell "Replace")) (browser/focused-element))
       (is (= {:thing/ref "3"} (wait-for-saved {:thing/ref "3"}))))
 
     (testing "closing the picker without picking makes no requests"
@@ -487,22 +487,22 @@
     (testing "Enter creates the entity and adds it as a pill"
       (press! "Enter")
       (wait-for-picker-closed)
-      (.waitFor (.locator refs-cell ".reference-editor > .pill:has-text('Delta Doe')"))
-      (is (= ["Bravo×" "Charlie×" "Delta Doe×"] (vec (.allTextContents (.locator refs-cell ".reference-editor > .pill")))))
+      (.waitFor (.locator refs-cell "[reference-item]:has-text('Delta Doe')"))
+      (is (= ["Bravo×" "Charlie×" "Delta Doe×"] (vec (.allTextContents (.locator refs-cell "[reference-item]")))))
       (is (= {:entity/id "5", :thing/name "Delta Doe"} (db/get-by-id :things "5")))
-      (is (has-focus-soon? (.locator refs-cell ".pill-button")) (browser/focused-element))
+      (is (has-focus-soon? (button refs-cell "Add")) (browser/focused-element))
       (is (= {:thing/refs ["2" "3" "5"]} (wait-for-saved {:thing/refs ["2" "3" "5"]}))
           "saves the reference to the created entity"))
 
     (testing "clicking the create option in a single-value column replaces the value"
-      (.click (.locator ref-cell ".pill-button"))
+      (.click (button ref-cell "Replace"))
       (wait-for-picker-open)
       (.type (.keyboard browser/*page*) "Echo")
       (wait-for-picker-results "No matches Create Echo")
       (.click (browser/locator ".reference-picker[open] .reference-create"))
       (wait-for-picker-closed)
-      (.waitFor (.locator ref-cell ".reference-editor > .pill:has-text('Echo')"))
-      (is (= ["Echo×"] (vec (.allTextContents (.locator ref-cell ".reference-editor > .pill")))))
+      (.waitFor (.locator ref-cell "[reference-item]:has-text('Echo')"))
+      (is (= ["Echo×"] (vec (.allTextContents (.locator ref-cell "[reference-item]")))))
       (is (= {:thing/ref "6"} (wait-for-saved {:thing/ref "6"}))
           "saves the reference to the created entity"))
 
@@ -532,7 +532,7 @@
   (.evaluate browser/*page* "gateName => window.gates[gateName]()" gate-name))
 
 (defn- pill-texts [^Locator cell]
-  (vec (.allTextContents (.locator cell ".reference-editor > .pill"))))
+  (vec (.allTextContents (.locator cell "[reference-item]"))))
 
 (deftest pick-in-progress-test
   (.click (browser/locator "td:text-is('Alfa')"))
@@ -576,7 +576,7 @@
           "only the first pick was sent"))
 
     (testing "the add button gets the focus, and the row stays in edit mode"
-      (is (has-focus-soon? (.locator refs-cell ".pill-button")) (browser/focused-element))
+      (is (has-focus-soon? (button refs-cell "Add")) (browser/focused-element))
       (is (= 1 (.count row))))))
 
 (deftest pick-waits-for-earlier-requests-test
@@ -589,7 +589,7 @@
 
     ;; The user changes a field while the picker's opening is in progress,
     ;; so that saving the field is in progress when the picker opens
-    (.click (.locator refs-cell ".pill-button"))
+    (.click (button refs-cell "Add"))
     (press! "ControlOrMeta+a")
     (.type (.keyboard browser/*page*) "Alfa 2")
     (press! "Tab")
@@ -639,7 +639,7 @@
       (is (= "2" (:thing/ref (db/get-by-id :things "1")))))
 
     (testing "the add button gets the focus, and the row stays in edit mode"
-      (is (has-focus-soon? (.locator ref-cell ".pill-button")) (browser/focused-element))
+      (is (has-focus-soon? (button ref-cell "Replace")) (browser/focused-element))
       (is (= 1 (.count row))))
 
     (testing "the pick can be tried again"
@@ -662,17 +662,17 @@
   (wait-for-edit-mode)
   (let [row (browser/locator "tr.editing")
         refs-cell (.locator row ":scope > td.column-reference >> nth=0")
-        remove-charlie (.locator refs-cell ".pill-remove[aria-label='Remove Charlie']")]
+        remove-charlie (button refs-cell "Remove Charlie")]
     (press! "Shift+Tab")
     (press! "Shift+Tab")
-    (is (browser/has-focus? (.locator refs-cell ".pill-remove[aria-label='Remove Bravo']")) (browser/focused-element))
+    (is (browser/has-focus? (button refs-cell "Remove Bravo")) (browser/focused-element))
     (gate-requests! "remove" "/save-reference")
 
     (testing "the pill stays while its removal is being saved, but it is not part of the form"
       (press! "Enter")
       (is (= ["Bravo×" "Charlie×"] (pill-texts refs-cell)))
-      (is (= "true" (.getAttribute (.locator refs-cell ".pill >> nth=0") "data-busy")))
-      (is (.isDisabled (.locator refs-cell ".pill >> nth=0 >> input"))))
+      (is (= "true" (.getAttribute (.locator refs-cell "[reference-item] >> nth=0") "data-busy")))
+      (is (.isDisabled (.locator refs-cell "[reference-item] >> nth=0 >> input"))))
 
     (testing "the server removes the pill, and moves the focus to the next remove button"
       (open-gate! "remove")
@@ -692,8 +692,8 @@
     (reset! browser/*request-log [])
 
     (testing "the picker, which was opened while a removal was being saved, stays open"
-      (.click (.locator refs-cell ".pill-remove[aria-label='Remove Charlie']"))
-      (.click (.locator refs-cell ".pill-button"))
+      (.click (button refs-cell "Remove Charlie"))
+      (.click (button refs-cell "Add"))
       (open-gate! "remove")
       (wait-for-picker-open)
       (is (= [saved-reference opened-picker] (post-requests))

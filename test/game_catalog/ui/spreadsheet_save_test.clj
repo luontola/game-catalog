@@ -246,11 +246,11 @@
                  {:path-params {:entity-id entity-id}
                   :params params}))
         pills (fn [response]
-                (->> (.select (html/parse-fragment (:body response)) "body > .pill")
+                (->> (.select (html/parse-fragment (:body response)) "[reference-item]")
                      (map #(.text ^Element %))))
         focused (fn [response]
                   (->> (.select (html/parse-fragment (:body response)) "[autofocus]")
-                       (map #(.className ^Element %))))
+                       (map #(.attr ^Element % "aria-label"))))
         entities [{:entity/id "1", :thing/texty "Foo", :thing/refy ["2"], :thing/single-refy "2"}
                   {:entity/id "2", :thing/texty "Bar"}
                   {:entity/id "3", :thing/texty "Gazonk"}]]
@@ -285,7 +285,7 @@
           (is (= ["Bar ×" "Gazonk ×"] (pills response))))
 
         (testing "focuses the add button, because the picker which had the focus is closed"
-          (is (= ["pill-button"] (focused response))))))
+          (is (= ["Add"] (focused response))))))
 
     (testing "picking to a single-value column replaces the reference"
       (db/init-collection! :things entities)
@@ -314,10 +314,10 @@
           (is (= ["Gazonk ×"] (pills response))))
 
         (testing "focuses the next remove button, because the response doesn't have the button which had the focus"
-          (is (= ["pill-remove"] (focused response)))))
+          (is (= ["Remove Gazonk"] (focused response)))))
 
       (testing "focuses the add button after removing the last reference"
-        (is (= ["pill-button"]
+        (is (= ["Add"]
                (focused (save! (config creatable-config) "1" {:column "thing/refy"
                                                               :remove "3"
                                                               "thing/refy" ["" "3"]}))))
@@ -385,7 +385,7 @@
         (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["2" "3"]}
                (db/get-by-id :things "1")))
         (is (= ["Bar ×" "Gazonk ×"]
-               (map #(.text ^Element %) (.select doc "body > .pill"))))
+               (map #(.text ^Element %) (.select doc "[reference-item]"))))
         (is (some? (.selectFirst doc "body > dialog.reference-picker[auto-show-modal]")))
 
         (testing "with the entities which the saved row doesn't refer to"
