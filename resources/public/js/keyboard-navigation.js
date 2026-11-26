@@ -1,5 +1,4 @@
 import {focusCell, spreadsheetCell} from './spreadsheet-dom.js'
-import {enterEditMode, saveAndExitEditMode} from './edit-mode.js'
 
 function isDropdownOpen(element) {
     if (element.closest('dialog[open]')) {
@@ -49,39 +48,11 @@ document.addEventListener('keydown', (e) => {
         return
     }
     const row = cell.closest('tr')
-    const inEditMode = row.classList.contains('editing')
-
-    // Handle edit mode (both inputs and read-only cells)
-    if (inEditMode) {
-        if (isDropdownOpen(e.target)) {
-            // Let the dropdown handle the keys, e.g. Escape only closes the dropdown
-            return
-        }
-        if (e.key === 'Enter' && e.target.matches('button')) {
-            // Let the browser click the focused button
-            return
-        }
-        if (e.key === 'Enter' || e.key === 'F2' || e.key === 'Escape') {
-            saveAndExitEditMode(row, cell)
-            e.preventDefault()
-            return
-        }
-        // For other keys in edit mode (like arrow keys in inputs), let browser handle
+    if (row.classList.contains('editing')) {
+        // The focus stays in the row, and the arrow keys move the cursor in the input fields
         return
     }
 
-    // Handle view mode
-    if (e.key === 'Enter' && e.target !== cell && e.target.matches('a[href]')) {
-        // Let the browser follow the focused link
-        return
-    }
-    if (e.key === 'Enter' || e.key === 'F2') {
-        enterEditMode(row, cell)
-        e.preventDefault()
-        return
-    }
-
-    // Handle arrow key navigation
     let targetCell = null
     if (e.key === 'ArrowLeft') {
         targetCell = cell.previousElementSibling

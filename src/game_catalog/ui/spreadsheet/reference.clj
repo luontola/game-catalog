@@ -133,6 +133,7 @@
        label
        [:button.pill-remove (merge (request-attrs ctx "save-reference" {:remove id})
                                    {:type "button"
+                                    :can-exit-edit-mode true
                                     :id (button-id ctx (str "remove-" id))
                                     :autofocus (= id focus-item)
                                     :aria-label (str "Remove " label)})
@@ -266,6 +267,7 @@
         (pill ctx item))
       [:button.pill-button.editor-entry-point (merge (request-attrs ctx "reference-picker" {})
                                                      {:type "button"
+                                                      :can-exit-edit-mode true
                                                       :id (button-id ctx "add")
                                                       :autofocus focus?})
        (if replace?

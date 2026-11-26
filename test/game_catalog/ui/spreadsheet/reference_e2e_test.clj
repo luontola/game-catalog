@@ -387,6 +387,15 @@
       (press! "ArrowUp")
       (is (= "Alfa" (highlighted-result))))
 
+    ;; The picker is inside a cell, but the edit mode shortcuts must work only on
+    ;; the elements which have the can-exit-edit-mode attribute, not on their
+    ;; descendants. F2 is used here, because the picker doesn't handle it itself.
+    (testing "F2 in the picker does not exit edit mode"
+      (press! "F2")
+      (is (browser/has-focus? search) (browser/focused-element))
+      (is (= 1 (.count row)))
+      (is (nil? (.getAttribute row "data-exiting"))))
+
     (testing "typing filters the results"
       (.type (.keyboard browser/*page*) "del")
       (is (= "Name Refs Ref Delta Create del" (wait-for-picker-results "Name Refs Ref Delta Create del")))

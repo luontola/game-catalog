@@ -4,9 +4,12 @@
 (defn form-field-name [column]
   (subs (str (:column/entity-key column)) 1)) ; namespaced keyword without the ":" prefix
 
-;; Attributes which every editor's main form element requires
+;; Attributes which every editor's main form element requires.
+;; The editor's other focusable elements need :can-exit-edit-mode too,
+;; except elements which use the same keys for their own purposes.
 (defn editor-attrs [{:keys [column value form-id focus?]}]
   {:class "editor-entry-point"
+   :can-exit-edit-mode true
    :form form-id
    :name (form-field-name column)
    :autofocus focus?

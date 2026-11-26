@@ -59,6 +59,7 @@
                         :column column
                         :row-number row-number}
                        {:tabindex 0
+                        :can-enter-edit-mode true
                         :autofocus focus?
                         :auto-scroll-into-view focus?})))
         (:columns config))])))
@@ -121,6 +122,7 @@
               (h/html
                 [:td (cond-> {:class (column-type-class column)}
                        read-only? (assoc :tabindex 0
+                                         :can-exit-edit-mode true
                                          :autofocus focus?))
                  (editor ctx)])))
           (:columns config))

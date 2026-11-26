@@ -1,6 +1,6 @@
 import {getEntityInfo, spreadsheetCell, spreadsheetRow} from './spreadsheet-dom.js'
 
-export function enterEditMode(row, cell) {
+function enterEditMode(row, cell) {
     const {entityType, entityId} = getEntityInfo(row)
     const cellIndex = cell.cellIndex
     htmx.ajax('POST', `/spreadsheet/${entityType}/${entityId}/edit`, {
@@ -22,7 +22,7 @@ function saveAndContinue(row) {
     })
 }
 
-export function saveAndExitEditMode(row, cell = null) {
+function saveAndExitEditMode(row, cell = null) {
     // This function can be called twice for the same row,
     // by the keyboard handler and the focus-loss handler,
     // so we must guard against duplicate form submit attempts.
@@ -91,16 +91,44 @@ document.addEventListener('mousedown', (e) => {
     }
 })
 
+// The server marks the elements which enter or exit edit mode with keyboard
+// shortcuts, using the can-enter-edit-mode and can-exit-edit-mode attributes.
+// The keys are handled only when the marked element itself has the focus,
+// so that the elements inside a cell (e.g. links and the reference picker)
+// can use the same keys for their own purposes. Focus loss exits edit mode
+// also from elements which don't have the attribute.
+document.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) {
+        return
+    }
+    const element = e.target
+    if (element.hasAttribute('can-enter-edit-mode')) {
+        if (e.key === 'Enter' || e.key === 'F2') {
+            const cell = element.closest(spreadsheetCell)
+            enterEditMode(cell.closest('tr'), cell)
+            e.preventDefault()
+        }
+    } else if (element.hasAttribute('can-exit-edit-mode')) {
+        if (e.key === 'Enter' && element.matches('button')) {
+            // Let the browser click the focused button
+            return
+        }
+        if (e.key === 'Enter' || e.key === 'F2' || e.key === 'Escape') {
+            const cell = element.closest(spreadsheetCell)
+            saveAndExitEditMode(cell.closest('tr'), cell)
+            e.preventDefault()
+        }
+    }
+})
+
 // Enter edit mode on double-click
 document.addEventListener('dblclick', (e) => {
+    // Unlike the keyboard shortcuts, which target the focused element,
+    // the mouse targets the innermost element under it (e.g. a span in the cell),
+    // so we have to use closest().
     const cell = e.target.closest(spreadsheetCell)
-    if (!cell) {
+    if (!cell?.hasAttribute('can-enter-edit-mode')) {
         return
     }
-    const row = cell.closest('tr')
-    if (row.classList.contains('editing')) {
-        // Already in edit mode
-        return
-    }
-    enterEditMode(row, cell)
+    enterEditMode(cell.closest('tr'), cell)
 })
