@@ -108,6 +108,7 @@
 (defn request-attrs
   "The htmx attributes for an element which, when clicked, saves the row with
    the given changes to the reference column, and renders the editor again.
+   The element must be inside the editor, which has the target of the request.
 
    The request has the fields of the row's form, and it goes through
    the form's request queue, so that the server gets the user's actions
@@ -117,9 +118,7 @@
    :hx-vals (json/write-value-as-string (assoc params :column (form-field-name column)))
    :hx-include (str "[form='" form-id "']")
    :hx-validate "true"
-   :hx-sync (str "#" form-id ":queue last")
-   :hx-target "closest .reference-editor"
-   :hx-swap "innerHTML"})
+   :hx-sync (str "#" form-id ":queue last")})
 
 (defn pill [{:keys [column form-id focus-item] :as ctx} {:keys [id label tooltip missing?]}]
   (let [label (if missing? id label)]
@@ -278,7 +277,10 @@
 
 (defn editor [ctx]
   (h/html
-    [:span.reference-editor
+    ;; The target of the requests from request-attrs. The editor element itself is not
+    ;; replaced, so that requests waiting in the row's queue still have it as their target.
+    [:span.reference-editor {:hx-target:inherited "this"
+                             :hx-swap:inherited "innerHTML"}
      (editor-content ctx)]))
 
 (defn parse-form-params [params column]

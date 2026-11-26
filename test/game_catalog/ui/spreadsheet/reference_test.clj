@@ -177,9 +177,7 @@
       (is (= {:column "thing/widgets", :remove "w1"} (json/read-value (.attr remove-button "hx-vals"))))
       (doseq [^Element button [add-button remove-button]]
         (is (= "[form='things-form-1']" (.attr button "hx-include")))
-        (is (= "#things-form-1:queue last" (.attr button "hx-sync")))
-        (is (= "closest .reference-editor" (.attr button "hx-target")))
-        (is (= "innerHTML" (.attr button "hx-swap"))))))
+        (is (= "#things-form-1:queue last" (.attr button "hx-sync"))))))
 
   (testing "the focus can go to the remove button of a referred entity"
     (let [doc (render-editor {:value ["w3" "w1"], :focus-item "w3"})]
