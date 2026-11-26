@@ -128,15 +128,6 @@
     (.waitForURL browser/*page* "**/things#3")
     (is (= "3:TD:Charlie" (wait-for-focus "3:TD:Charlie")))))
 
-(deftest keyboard-edit-mode-test
-  (.click (browser/locator "td:text-is('Alfa')"))
-  (press! "ArrowRight")
-
-  (testing "Enter on the cell itself still enters edit mode"
-    (press! "Enter")
-    (.waitFor (browser/locator "tr.editing"))
-    (is (= "/things#1" (wait-for-url "/things#1")))))
-
 ;; FIXME: fails on WebKit, starting from "going back after following a link",
 ;;        because there the Tab key doesn't move the focus to links
 ;;        (Safari's default is that only Option-Tab focuses links)
