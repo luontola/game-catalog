@@ -1,6 +1,7 @@
 import {getEntityInfo, spreadsheetCell} from './spreadsheet-dom.js'
 
-// Context menu for spreadsheet cells
+// Context menu for spreadsheet cells.
+// It is a popover, so the browser closes it when the user clicks outside it or presses Escape.
 const contextMenu = document.getElementById('context-menu')
 if (contextMenu) {
     // The row which was right-clicked to open the context menu
@@ -8,15 +9,19 @@ if (contextMenu) {
 
     function openContextMenu(x, y, row) {
         currentRow = row
-        contextMenu.style.left = `${x + window.scrollX}px`
-        contextMenu.style.top = `${y + window.scrollY}px`
-        contextMenu.classList.add('visible')
+        // The popover is in the top layer with fixed positioning, so it uses viewport coordinates
+        contextMenu.style.left = `${x}px`
+        contextMenu.style.top = `${y}px`
+        if (!contextMenu.matches(':popover-open')) {
+            contextMenu.showPopover()
+        }
     }
 
-    function closeContextMenu() {
-        currentRow = null
-        contextMenu.classList.remove('visible')
-    }
+    contextMenu.addEventListener('toggle', (e) => {
+        if (e.newState === 'closed') {
+            currentRow = null
+        }
+    })
 
     contextMenu.querySelector('#context-menu-delete').addEventListener('click', () => {
         if (!currentRow) {
@@ -27,7 +32,7 @@ if (contextMenu) {
             target: currentRow,
             swap: 'delete'
         })
-        closeContextMenu()
+        contextMenu.hidePopover()
     })
 
     // Open context menu by right-clicking a table cell
@@ -42,20 +47,13 @@ if (contextMenu) {
             return
         }
         e.preventDefault()
-        openContextMenu(e.clientX, e.clientY, row)
-    })
-
-    // Close context menu by clicking outside
-    document.addEventListener('click', (e) => {
-        if (!contextMenu.contains(e.target)) {
-            closeContextMenu()
-        }
-    })
-
-    // Close context menu by pressing Escape
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-            closeContextMenu()
+        if (e.buttons === 0) {
+            openContextMenu(e.clientX, e.clientY, row)
+        } else {
+            // On Firefox, releasing the mouse button would light dismiss the popover, so we open it after the release.
+            document.addEventListener('pointerup', () => {
+                setTimeout(() => openContextMenu(e.clientX, e.clientY, row), 0)
+            }, {once: true})
         }
     })
 }

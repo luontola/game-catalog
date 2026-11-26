@@ -164,7 +164,8 @@
        [:button.status-bar-close {:type "button"
                                   :aria-label "Close"}
         "×"]]
-      [:menu#context-menu {:class "context-menu"}
+      [:menu#context-menu {:class "context-menu"
+                           :popover "auto"}
        [:li
         [:button#context-menu-delete {:type "button"}
          "Delete row"]]])))

@@ -202,9 +202,8 @@ main {
 }
 
 .context-menu {
-    display: none;
-    position: absolute;
-    z-index: 1000;
+    /* Override the browser's default popover position, which centers it */
+    inset: auto;
     background-color: var(--bg);
     border: var(--border-width) solid var(--border);
     border-radius: 4px;
@@ -213,10 +212,6 @@ main {
     margin: 0;
     list-style: none;
     min-width: 120px;
-
-    &.visible {
-        display: block;
-    }
 
     button {
         width: 100%;
