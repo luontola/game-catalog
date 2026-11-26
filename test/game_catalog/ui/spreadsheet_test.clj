@@ -414,6 +414,12 @@
 (defn context-menu-visible? []
   (.isVisible (browser/locator "#context-menu")))
 
+(defn wait-for-context-menu []
+  ;; The context menu may open after the mouse button is released
+  (.waitFor (browser/locator "#context-menu")
+            (-> (Locator$WaitForOptions.)
+                (.setState WaitForSelectorState/VISIBLE))))
+
 (defn wait-for-row-deleted [cell-text]
   (.waitFor (browser/locator (str "text=" cell-text))
             (-> (Locator$WaitForOptions.)
@@ -426,6 +432,7 @@
       (is (not (context-menu-visible?)))
 
       (browser/right-click (browser/locator "text=Cell 2A"))
+      (wait-for-context-menu)
 
       (is (context-menu-visible?)))
 
@@ -438,6 +445,7 @@
 
     (testing "Escape key hides the context menu"
       (browser/right-click (browser/locator "text=Cell 1A"))
+      (wait-for-context-menu)
       (is (context-menu-visible?))
 
       (.press keyboard "Escape")
@@ -474,6 +482,7 @@
 
     (testing "context menu is hidden after clicking delete"
       (browser/right-click (browser/locator "text=Cell 1A"))
+      (wait-for-context-menu)
       (is (context-menu-visible?))
 
       (.click delete-button)

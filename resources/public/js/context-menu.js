@@ -50,7 +50,11 @@ if (contextMenu) {
         if (e.buttons === 0) {
             openContextMenu(e.clientX, e.clientY, row)
         } else {
-            // On Firefox, releasing the mouse button would light dismiss the popover, so we open it after the release.
+            // The event came on mouse down (e.g. on macOS), so the mouse button is still pressed.
+            // If we opened the popover now, releasing the button would close it in Firefox and WebKit:
+            // their pointerup targets the cell under the popover, which light dismisses the popover
+            // as a click outside it. (Chromium targets the popover, because it is under the pointer.)
+            // So we open the popover after the release.
             document.addEventListener('pointerup', () => {
                 setTimeout(() => openContextMenu(e.clientX, e.clientY, row), 0)
             }, {once: true})
