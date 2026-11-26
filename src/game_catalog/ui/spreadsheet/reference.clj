@@ -264,11 +264,12 @@
                :value ""}]
       (for [item items]
         (pill ctx item))
-      [:button.pill-button.editor-entry-point (merge (request-attrs ctx "reference-picker" {})
-                                                     {:type "button"
-                                                      :can-exit-edit-mode true
-                                                      :id (button-id ctx "add")
-                                                      :autofocus focus?})
+      [:button.pill-button (merge (request-attrs ctx "reference-picker" {})
+                                  {:type "button"
+                                   :editor-entry-point true
+                                   :can-exit-edit-mode true
+                                   :id (button-id ctx "add")
+                                   :autofocus focus?})
        (if replace?
          [:span {:role "img", :aria-label "Replace"} "⇄"]
          [:span {:role "img", :aria-label "Add"} "+"])]
@@ -279,8 +280,8 @@
   (h/html
     ;; The target of the requests from request-attrs. The editor element itself is not
     ;; replaced, so that requests waiting in the row's queue still have it as their target.
-    [:span.reference-editor {:hx-target:inherited "this"
-                             :hx-swap:inherited "innerHTML"}
+    [:span.reference-editor.tight-cell {:hx-target:inherited "this"
+                                        :hx-swap:inherited "innerHTML"}
      (editor-content ctx)]))
 
 (defn parse-form-params [params column]

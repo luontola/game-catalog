@@ -285,7 +285,7 @@
           (is (= ["Bar ×" "Gazonk ×"] (pills response))))
 
         (testing "focuses the add button, because the picker which had the focus is closed"
-          (is (= ["pill-button editor-entry-point"] (focused response))))))
+          (is (= ["pill-button"] (focused response))))))
 
     (testing "picking to a single-value column replaces the reference"
       (db/init-collection! :things entities)
@@ -317,7 +317,7 @@
           (is (= ["pill-remove"] (focused response)))))
 
       (testing "focuses the add button after removing the last reference"
-        (is (= ["pill-button editor-entry-point"]
+        (is (= ["pill-button"]
                (focused (save! (config creatable-config) "1" {:column "thing/refy"
                                                               :remove "3"
                                                               "thing/refy" ["" "3"]}))))

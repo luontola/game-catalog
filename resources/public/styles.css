@@ -80,11 +80,16 @@ main {
             outline-offset: 1px;
         }
 
-        &:has(.editor-entry-point) {
+        /* The form element fills the cell. The cell's default padding (0.5rem)
+           moves inside the form element, so that the text stays near where
+           it is in view mode. The cell keeps a 2px padding, so that the borders
+           of the form element and the cell won't touch each other.
+           Editors which don't fill the cell can use the same padding with tight-cell. */
+        &:has(> :is(.fill-cell, .tight-cell)) {
             padding: 2px;
         }
 
-        .editor-entry-point:is(input, select) {
+        .fill-cell {
             width: 100%;
             box-sizing: border-box;
             padding: 0.5rem;

@@ -14,7 +14,7 @@ export function getEntityInfo(row) {
 }
 
 export function focusCell(cell) {
-    // In edit mode, editors mark their main form element with the class.
+    // In edit mode, editors mark their main form element with the attribute.
     // In view mode and for read-only cells, the cell itself is focusable.
-    (cell.querySelector('.editor-entry-point') ?? cell).focus()
+    (cell.querySelector('[editor-entry-point]') ?? cell).focus()
 }

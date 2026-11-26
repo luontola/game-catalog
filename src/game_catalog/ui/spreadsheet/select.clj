@@ -15,7 +15,7 @@
 
 (defn editor [{:keys [column value] :as ctx}]
   (h/html
-    [:select (text/editor-attrs ctx)
+    [:select.fill-cell (text/editor-attrs ctx)
      (for [option (option-values column value)]
        [:option {:value option
                  :selected (= option value)}

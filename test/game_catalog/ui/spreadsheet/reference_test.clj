@@ -157,7 +157,7 @@
                (mapv #(.attr ^Element % "type") (.select doc ".pill-remove")))))
 
       (testing "the add button is the entry point, so it gets the focus"
-        (is (.hasClass button "editor-entry-point"))
+        (is (.hasAttr button "editor-entry-point"))
         (is (.hasAttr button "autofocus"))
         (is (= "button" (.attr button "type")))
         (is (= ["Add"] (icons doc))))))

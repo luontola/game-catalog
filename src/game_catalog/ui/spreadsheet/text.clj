@@ -8,7 +8,7 @@
 ;; The editor's other focusable elements need :can-exit-edit-mode too,
 ;; except elements which use the same keys for their own purposes.
 (defn editor-attrs [{:keys [column value form-id focus?]}]
-  {:class "editor-entry-point"
+  {:editor-entry-point true
    :can-exit-edit-mode true
    :form form-id
    :name (form-field-name column)
@@ -25,7 +25,7 @@
 (defn editor [{:keys [value input-attrs] :as ctx}]
   (let [value (value->string value)]
     (h/html
-      [:input (merge {:type "text"
+      [:input.fill-cell (merge {:type "text"
                       :value value
                       :data-1p-ignore true} ; for 1Password, https://developer.1password.com/docs/web/compatible-website-design/
                      input-attrs

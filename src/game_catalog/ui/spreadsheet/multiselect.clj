@@ -34,9 +34,9 @@
                :form form-id
                :name field-name
                :value ""}]
-      [:select (merge (text/editor-attrs ctx)
-                      {:multiple true
-                       :size 1})
+      [:select.fill-cell (merge (text/editor-attrs ctx)
+                                {:multiple true
+                                 :size 1})
        (for [option (option-values column value)]
          [:option {:value option
                    :selected (contains? selected-values option)}
