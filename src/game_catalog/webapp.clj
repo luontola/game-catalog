@@ -26,15 +26,21 @@
       ;; and the pages have the user's anti-forgery token.
       (update-in response [:headers "cache-control"] #(or % "private, no-cache")))))
 
+(defn- ring-defaults []
+  (-> defaults/site-defaults
+      ;; Production uses HTTPS, so the session cookie is sent only over HTTPS.
+      ;; The reverse proxy redirects HTTP to HTTPS and sends the HSTS header.
+      (cond-> env/prod? (assoc-in [:session :cookie-attrs :secure] true))
+      (assoc :proxy true)
+      (assoc-in [:session :store] session-store)
+      (assoc-in [:session :flash] false)
+      (assoc-in [:security :anti-forgery] {:error-response session-expired-response})))
+
 (defn wrap-base [handler]
   (-> handler
       (assets/wrap-assets)
       (cond-> (not env/prod?) (reload/wrap-reload {:dirs ["src" "resources"]}))
-      (defaults/wrap-defaults (-> defaults/site-defaults
-                                  (assoc :proxy true)
-                                  (assoc-in [:session :store] session-store)
-                                  (assoc-in [:session :flash] false)
-                                  (assoc-in [:security :anti-forgery] {:error-response session-expired-response})))
+      (defaults/wrap-defaults (ring-defaults))
       (wrap-cache-control)))
 
 (mount/defstate app
