@@ -1,5 +1,6 @@
 (ns game-catalog.webapp
   (:require [game-catalog.infra.assets :as assets]
+            [game-catalog.infra.env :as env]
             [game-catalog.ui.routes :as routes]
             [mount.core :as mount]
             [ring-ttl-session.core :as ttl-session]
@@ -28,7 +29,7 @@
 (defn wrap-base [handler]
   (-> handler
       (assets/wrap-assets)
-      (reload/wrap-reload {:dirs ["src" "resources"]})
+      (cond-> (not env/prod?) (reload/wrap-reload {:dirs ["src" "resources"]}))
       (defaults/wrap-defaults (-> defaults/site-defaults
                                   (assoc :proxy true)
                                   (assoc-in [:session :store] session-store)
