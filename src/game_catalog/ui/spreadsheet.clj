@@ -166,7 +166,7 @@
         "×"]]
       [:menu#context-menu {:class "context-menu"}
        [:li
-        [:button#context-menu-delete {:onclick "this.clickHandler()"}
+        [:button#context-menu-delete {:type "button"}
          "Delete row"]]])))
 
 (defn- editable-columns [config]

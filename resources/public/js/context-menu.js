@@ -3,27 +3,32 @@ import {getEntityInfo, spreadsheetCell} from './spreadsheet-dom.js'
 // Context menu for spreadsheet cells
 const contextMenu = document.getElementById('context-menu')
 if (contextMenu) {
+    // The row which was right-clicked to open the context menu
+    let currentRow = null
 
     function openContextMenu(x, y, row) {
-        const {entityType, entityId} = getEntityInfo(row)
-
-        const deleteButton = contextMenu.querySelector('#context-menu-delete')
-        deleteButton.clickHandler = () => {
-            htmx.ajax('POST', `/spreadsheet/${entityType}/${entityId}/delete`, {
-                target: row,
-                swap: 'delete'
-            })
-            closeContextMenu()
-        }
-
+        currentRow = row
         contextMenu.style.left = `${x + window.scrollX}px`
         contextMenu.style.top = `${y + window.scrollY}px`
         contextMenu.classList.add('visible')
     }
 
     function closeContextMenu() {
+        currentRow = null
         contextMenu.classList.remove('visible')
     }
+
+    contextMenu.querySelector('#context-menu-delete').addEventListener('click', () => {
+        if (!currentRow) {
+            return
+        }
+        const {entityType, entityId} = getEntityInfo(currentRow)
+        htmx.ajax('POST', `/spreadsheet/${entityType}/${entityId}/delete`, {
+            target: currentRow,
+            swap: 'delete'
+        })
+        closeContextMenu()
+    })
 
     // Open context menu by right-clicking a table cell
     document.addEventListener('contextmenu', (e) => {
