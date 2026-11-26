@@ -5,6 +5,8 @@ RUN groupadd -r app \
 
 WORKDIR /app
 
+ENV APP_ENV=prod
+
 COPY target/uberjar/game-catalog.jar /app/game-catalog.jar
 
 COPY data/export_*.zip /app/data/

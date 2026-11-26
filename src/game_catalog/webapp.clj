@@ -1,5 +1,6 @@
 (ns game-catalog.webapp
-  (:require [game-catalog.ui.routes :as routes]
+  (:require [game-catalog.infra.assets :as assets]
+            [game-catalog.ui.routes :as routes]
             [mount.core :as mount]
             [ring-ttl-session.core :as ttl-session]
             [ring.middleware.defaults :as defaults]
@@ -20,11 +21,13 @@
 (defn wrap-cache-control [handler]
   (fn [request]
     (let [response (handler request)]
-      ;; TODO: enable cache for static resources in prod
-      (assoc-in response [:headers "cache-control"] "no-cache"))))
+      ;; The assets set their own cache-control. The other responses are dynamic,
+      ;; and the pages have the user's anti-forgery token.
+      (update-in response [:headers "cache-control"] #(or % "private, no-cache")))))
 
 (defn wrap-base [handler]
   (-> handler
+      (assets/wrap-assets)
       (reload/wrap-reload {:dirs ["src" "resources"]})
       (defaults/wrap-defaults (-> defaults/site-defaults
                                   (assoc :proxy true)

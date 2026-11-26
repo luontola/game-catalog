@@ -1,5 +1,6 @@
 (ns game-catalog.ui.layout
-  (:require [game-catalog.infra.hiccup :as h]
+  (:require [game-catalog.infra.assets :as assets]
+            [game-catalog.infra.hiccup :as h]
             [game-catalog.infra.html :as html]
             [hiccup.page :as hiccup.page]))
 
@@ -12,9 +13,9 @@
            [:meta {:charset "utf-8"}]
            [:title {} "Game Catalog"]
            [:meta {:name "viewport", :content "width=device-width, initial-scale=1"}]
-           [:link {:rel "stylesheet", :href "/reset.css"}]
-           [:link {:rel "stylesheet", :href "/simple.css"}]
-           [:link {:rel "stylesheet", :href "/styles.css"}]
+           [:link {:rel "stylesheet", :href (assets/url "/reset.css")}]
+           [:link {:rel "stylesheet", :href (assets/url "/simple.css")}]
+           [:link {:rel "stylesheet", :href (assets/url "/styles.css")}]
            ;; We don't use htmx history. With it enabled, going back in history
            ;; would reload the whole page body, and the focused element is lost.
            [:meta {:name "htmx-config", :content "{\"history\": false}"}]
@@ -25,7 +26,7 @@
                      :integrity "sha384-fh3WoeSX2U60P2sV0M8Y6xvhTB5cpTb+AAF28P71BzGUZ/KI7QYrzKfwTFD/OCr6"
                      :crossorigin "anonymous"}]
            [:script {:type "module"
-                     :src "/scripts.js"}]]
+                     :src (assets/url "/scripts.js")}]]
           [:body {:hx-headers:inherited (html/anti-forgery-headers-json)}
            [:header
             [:h1 "Game Catalog"]
