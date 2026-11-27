@@ -1,10 +1,16 @@
 (ns game-catalog.data.persistence
   (:require [clojure.string :as str]
             [clojure.tools.logging :as log]
+            [game-catalog.data.baserow :as baserow]
+            [game-catalog.data.catalog :as catalog]
+            [game-catalog.data.collections :as collections]
             [game-catalog.data.db :as db]
             [game-catalog.data.repository :as repository]
+            [game-catalog.data.repository.git :as git]
+            [game-catalog.infra.env :as env]
             [game-catalog.infra.json :as json]
-            [mount.core :as mount]))
+            [mount.core :as mount])
+  (:import (java.io File)))
 
 ;; Saves every database transaction as a commit in the repository.
 ;; Each entity is a JSON file in "<collection>/<entity-id>.json".
@@ -80,13 +86,88 @@
         (log/info "Committed" commit-id (pr-str message))
         commit-id))))
 
-(mount/defstate repository
-  ;; TODO: open the git repository (step 7 of the plan); until then, the tests set this
-  :start (do (log/warn "No data repository: the changes are not saved")
-             nil))
+;;;; Startup
 
+(defn files->collections
+  "Converts the repository's files to collections. Throws if a file doesn't
+   belong to one of the collections, or its name is not the entity ID."
+  [collection-keys files]
+  (reduce (fn [collections [path content]]
+            (let [[collection-key entity] (file->entity path content)]
+              (when-not (contains? collections collection-key)
+                (throw (ex-info (str "Unknown collection: " (pr-str path))
+                                {:path path})))
+              (when-not (= path (entity-path collection-key (:entity/id entity)))
+                (throw (ex-info (str "The file name is not the entity ID: " (pr-str path) " has the ID " (pr-str (:entity/id entity)))
+                                {:path path, :entity-id (:entity/id entity)})))
+              (assoc-in collections [collection-key (:entity/id entity)] entity)))
+          (zipmap collection-keys (repeat {}))
+          files))
+
+(defn load-database!
+  "Loads the database from the repository:
+   1. ignores the files at ignored-paths, so that they are not committed
+   2. commits the changes which a crash left uncommitted
+   3. if the repository has no commits, commits the collections from (import),
+      which returns {:message .. :collections ..}
+   4. loads the files to the database"
+  [repo {:keys [collection-keys ignored-paths import]}]
+  (run! #(repository/ignore-file! repo %) ignored-paths)
+  (when-some [commit-id (repository/commit-uncommitted! repo {:message "Recovered uncommitted changes"
+                                                              :author app-author})]
+    (log/warn "Committed uncommitted changes as" commit-id))
+  (when (empty? (repository/log repo {:limit 1}))
+    (let [{:keys [message collections]} (import)]
+      (commit-changes! repo {} collections {:message message})))
+  ;; TODO: reconcile the back-references (step 6 of the plan)
+  (let [collections (files->collections collection-keys (repository/read-files repo))]
+    (doseq [[collection-key entities] collections]
+      (db/init-collection! collection-key (vals entities)))
+    (log/info "Loaded" (->> collections
+                            (map (fn [[collection-key entities]]
+                                   (str (count entities) " " (name collection-key))))
+                            (sort)
+                            (str/join ", ")))))
+
+(defn relative-path
+  "Returns the file's path relative to the directory, with \"/\" as separator,
+   or nil if the file is not inside the directory."
+  [^File dir ^File file]
+  (let [dir (.toPath (.getCanonicalFile dir))
+        file (.toPath (.getCanonicalFile file))]
+    (when (and (.startsWith file dir)
+               (not= file dir))
+      (str/join "/" (map str (.relativize dir file))))))
+
+(defn import-file-paths
+  "Returns the repository paths of the Baserow export files in the import
+   directory, if it's inside the repository directory."
+  [repository-dir import-dir]
+  (->> (baserow/export-files import-dir)
+       (keep #(relative-path (File. (str repository-dir)) %))))
+
+(defn import-baserow-export [import-dir]
+  (let [file (baserow/find-export-file import-dir)
+        _ (log/info "Importing" (str file))
+        ;; The catalog's keys are the collection keys
+        catalog (catalog/read-catalog (baserow/read-export file))]
+    {:message (str "Imported from Baserow export " (.getName file))
+     :collections (update-vals catalog (fn [entities]
+                                         (->> entities
+                                              (map (juxt :entity/id identity))
+                                              (into {}))))}))
+
+(mount/defstate repository
+  :start (do (log/info "Data repository:" (str (.getAbsoluteFile (File. ^String env/data-repository))))
+             (git/open-repository env/data-repository)))
+
+(mount/defstate loader
+  :start (load-database! repository {:collection-keys (keys collections/configs)
+                                     :ignored-paths (import-file-paths env/data-repository env/import-directory)
+                                     :import #(import-baserow-export env/import-directory)}))
+
+;; After the loader, so that loading the database doesn't commit anything
 (mount/defstate commit-hook
-  :start (when-some [repo repository]
-           (db/set-commit-hook! (fn [before after opts]
-                                  (commit-changes! repo before after opts))))
+  :start (db/set-commit-hook! (fn [before after opts]
+                                (commit-changes! repository before after opts)))
   :stop (db/set-commit-hook! nil))

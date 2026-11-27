@@ -1,15 +1,13 @@
 (ns game-catalog.data.repository-contract-test
-  (:require [babashka.fs :as fs]
-            [clojure.java.io :as io]
+  (:require [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer :all]
             [game-catalog.data.repository :as repository]
             [game-catalog.data.repository.git :as git]
             [game-catalog.testing.fake-repository :as fake]
-            [game-catalog.testing.util :refer [thrown-with-msg?]])
-  (:import (java.io File)
-           (java.time Duration Instant)))
+            [game-catalog.testing.util :refer [thrown-with-msg? with-temp-dir]])
+  (:import (java.time Duration Instant)))
 
 (def author {:name "Foo Bar", :email "foo@example.com"})
 
@@ -226,6 +224,24 @@
                                                           :author author}))
               (pr-str author))))
 
+      (testing "- ignored paths"
+        (doseq [path ["/foo.zip"
+                      "../foo.zip"
+                      "foo/../bar.zip"
+                      ".foo"
+                      "foo/"
+                      "*.zip"
+                      "!foo.zip"
+                      "#foo.zip"
+                      "foo bar.zip"
+                      "foo\nbar.zip"
+                      "foo\\bar.zip"
+                      ""
+                      nil]]
+          (is (thrown-with-msg? Exception #"^Invalid ignored path: "
+                                (repository/ignore-file! repo path))
+              (pr-str path))))
+
       (testing "- limit"
         (doseq [limit [0 -1 1.5 "1"]]
           (is (thrown-with-msg? Exception #"^Invalid limit: "
@@ -241,15 +257,6 @@
 
 
 ;;;; Git
-
-(defmacro with-temp-dir
-  "Binds sym to a new directory under target/temp, as an absolute File,
-   because the tests run git in many directories. Deletes it afterwards."
-  [[sym] & body]
-  `(fs/with-temp-dir [dir# {:dir (fs/create-dirs (fs/absolutize "target/temp"))
-                            :prefix "repository-test"}]
-     (let [~(with-meta sym {:tag `File}) (fs/file dir#)]
-       ~@body)))
 
 (defn- sh-git [dir & args]
   (let [{:keys [exit out err]} (apply shell/sh "git"
@@ -321,6 +328,28 @@
                                   "foo/3.json" :added}}
                  (select-keys (first (repository/log repo {})) [:id :author :message :changed-paths])))
           (is (= "" (sh-git dir "status" "--porcelain")))))))
+
+  (testing "ignore-file! makes commit-uncommitted! skip the file"
+    (with-temp-dir [dir]
+      (let [repo (git/open-repository dir)
+            exclude-file (io/file dir ".git" "info" "exclude")]
+        (spit (io/file dir "foo.zip") "ignored")
+        (spit (io/file dir "bar.zip") "not ignored")
+        (io/make-parents (io/file dir "foo" "1.json"))
+        (spit (io/file dir "foo" "1.json") "one\n")
+        (is (nil? (repository/ignore-file! repo "foo.zip")))
+
+        (testing "- adds the rule only once, after the existing rules"
+          (let [content (slurp exclude-file)]
+            (repository/ignore-file! repo "foo.zip")
+            (is (= content (slurp exclude-file)))
+            (is (str/ends-with? content "\n/foo.zip\n"))))
+
+        (repository/commit-uncommitted! repo {:message "Recover", :author author})
+        (is (= {"bar.zip" :added
+                "foo/1.json" :added}
+               (:changed-paths (first (repository/log repo {})))))
+        (is (= "" (sh-git dir "status" "--porcelain"))))))
 
   (testing "commit! restores the working tree if it fails"
     (with-temp-dir [dir]

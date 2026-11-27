@@ -36,6 +36,11 @@
      didn't exist has nil content. A nil commit-id means the empty state
      before the first commit, which is the parent of the first commit.")
 
+  (ignore-file! [repo path]
+    "Makes the repository ignore the untracked file, so that
+     commit-uncommitted! doesn't commit it. The path is relative to the
+     repository root, and it may be any file, not only \"<dir>/<name>.json\".")
+
   (push! [repo]
     "Pushes to the upstream branch. Returns :pushed, :no-upstream or
      :rejected (non-fast-forward). Throws on other errors, which the
@@ -60,6 +65,18 @@
 (defn validate-path! [path]
   (when-not (valid-path? path)
     (throw (ex-info (str "Invalid path: " (pr-str path))
+                    {:path path})))
+  path)
+
+(def ^:private ignored-path-pattern
+  ;; No wildcards or other special characters, so that the ignore rule
+  ;; matches only this one file. A name can't start with ".", so it's never "..".
+  #"[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*")
+
+(defn validate-ignored-path! [path]
+  (when-not (and (string? path)
+                 (re-matches ignored-path-pattern path))
+    (throw (ex-info (str "Invalid ignored path: " (pr-str path))
                     {:path path})))
   path)
 

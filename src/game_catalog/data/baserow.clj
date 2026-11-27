@@ -8,13 +8,18 @@
 
 (def supported-export-version "1.0.0")
 
+(defn export-files
+  "Returns the Baserow export zip files in the directory, sorted by name."
+  [dir]
+  (->> (.listFiles (io/file dir))
+       (filter #(re-matches #"export_.*\.zip" (.getName ^File %)))
+       (sort)))
+
 (defn find-export-file
   "Returns the only Baserow export zip file in the directory.
    Throws if there are none or many, so that it's never unclear which export is used."
   ^File [dir]
-  (let [files (->> (.listFiles (io/file dir))
-                   (filter #(re-matches #"export_.*\.zip" (.getName ^File %)))
-                   (sort))]
+  (let [files (export-files dir)]
     (when-not (= 1 (count files))
       (throw (ex-info (str "Expected exactly one Baserow export_*.zip file in " dir ", but found " (count files))
                       {:dir dir, :files (mapv str files)})))

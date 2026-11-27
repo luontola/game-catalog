@@ -1,12 +1,8 @@
 (ns game-catalog.data.catalog
-  (:require [clojure.tools.logging :as log]
-            [game-catalog.data.baserow :as baserow]
-            [game-catalog.data.db :as db]
-            [game-catalog.data.dlcs :as dlcs]
+  (:require [game-catalog.data.dlcs :as dlcs]
             [game-catalog.data.games :as games]
             [game-catalog.data.purchases :as purchases]
-            [game-catalog.ui.spreadsheet :as spreadsheet]
-            [mount.core :as mount]))
+            [game-catalog.ui.spreadsheet :as spreadsheet]))
 
 (defn- column-values [entity column]
   (let [value (get entity (:column/entity-key column))]
@@ -56,14 +52,3 @@
     (validate-options! dlcs/config (:dlcs catalog))
     (validate-options! purchases/config (:purchases catalog))
     catalog))
-
-(defn load-catalog! []
-  (let [file (baserow/find-export-file "data")
-        _ (log/info "Importing" (str file))
-        {:keys [games dlcs purchases]} (read-catalog (baserow/read-export file))]
-    (db/init-collection! (:collection-key games/config) games)
-    (db/init-collection! (:collection-key dlcs/config) dlcs)
-    (db/init-collection! (:collection-key purchases/config) purchases)))
-
-(mount/defstate catalog-loader
-  :start (load-catalog!))

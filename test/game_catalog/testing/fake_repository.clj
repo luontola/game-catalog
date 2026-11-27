@@ -79,6 +79,11 @@
            (map (juxt identity #(get files %)))
            (into {}))))
 
+  (ignore-file! [_ path]
+    ;; The working tree has no other files than the committed ones
+    (repository/validate-ignored-path! path)
+    nil)
+
   (push! [_]
     :no-upstream))
 

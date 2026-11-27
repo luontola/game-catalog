@@ -74,6 +74,10 @@
 
 ;;;; Working tree files
 
+(defn- pathspec-input [paths]
+  ;; Literal paths, not patterns
+  (str/join (map #(str ":(literal)" % "\u0000") paths)))
+
 (defn- read-file [^File dir path]
   (let [file (io/file dir path)]
     (when (Files/isRegularFile (.toPath file) (make-array LinkOption 0))
@@ -162,16 +166,20 @@
         (try
           (doseq [[path content] changes]
             (write-file! dir path content))
+          ;; The paths go through stdin, because the import commits thousands of files
           (when (seq written)
-            (run-git dir (into ["add" "--"] written)))
+            (run-git dir ["add" "--pathspec-from-file=-" "--pathspec-file-nul"]
+                     :input (pathspec-input written)))
           (when (seq deleted)
-            (run-git dir (into ["rm" "--cached" "--quiet" "--ignore-unmatch" "--"] deleted)))
+            (run-git dir ["rm" "--cached" "--quiet" "--ignore-unmatch" "--pathspec-from-file=-" "--pathspec-file-nul"]
+                     :input (pathspec-input deleted)))
           (commit-staged! dir message author)
           (catch Throwable t
             (try
               (doseq [[path content] old-contents]
                 (write-file! dir path content))
-              (run-git dir (into ["reset" "--quiet" "--"] (keys changes)))
+              (run-git dir ["reset" "--quiet" "--pathspec-from-file=-" "--pathspec-file-nul"]
+                       :input (pathspec-input (keys changes)))
               (catch Throwable t2
                 (.addSuppressed t t2)))
             (throw t))))))
@@ -209,6 +217,23 @@
                       [path (when (contains? existing path)
                               (:out (run-git dir ["cat-file" "blob" (str commit-id ":" path)])))]))
                (into {}))))))
+
+  (ignore-file! [_ path]
+    (repository/validate-ignored-path! path)
+    (let [exclude-file (io/file dir ".git" "info" "exclude")
+          rule (str "/" path)
+          content (if (.exists exclude-file)
+                    (slurp exclude-file :encoding "UTF-8")
+                    "")]
+      (when-not (contains? (set (str/split-lines content)) rule)
+        (io/make-parents exclude-file)
+        (spit exclude-file
+              (str content
+                   (when-not (or (= "" content) (str/ends-with? content "\n"))
+                     "\n")
+                   rule "\n")
+              :encoding "UTF-8"))
+      nil))
 
   (push! [_]
     (let [upstream? (zero? (:exit (run-git dir ["rev-parse" "--abbrev-ref" "--symbolic-full-name" "@{upstream}"]
