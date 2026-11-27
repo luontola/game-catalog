@@ -46,7 +46,8 @@
                        :aot :all
                        :uberjar-name "game-catalog.jar"}
 
-             :dev {:dependencies [[com.microsoft.playwright/playwright "1.65.1"]
+             :dev {:dependencies [[babashka/fs "0.5.34"]
+                                  [com.microsoft.playwright/playwright "1.65.1"]
                                   [etaoin "1.1.43"]
                                   [lambdaisland/kaocha "1.91.1392"]
                                   [ring/ring-devel "1.15.6"]
