@@ -6,6 +6,7 @@
 
 (def config
   {:collection-key :dlcs
+   :entity-name "DLC"
    :id-generator spreadsheet/uuid-id-generator
    :sort-by (comp clojure.string/lower-case :dlc/name)
    :reference-label :dlc/name

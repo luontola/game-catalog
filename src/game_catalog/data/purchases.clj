@@ -33,6 +33,7 @@
 
 (def config
   {:collection-key :purchases
+   :entity-name "Purchase"
    :id-generator spreadsheet/uuid-id-generator
    :sort-by :purchase/date
    :reference-label (fn [purchase]

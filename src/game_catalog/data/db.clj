@@ -55,6 +55,21 @@
            (.unlock write-lock)))))))
 
 
+(defn changed-entities
+  "Returns [collection-key entity-id] of the entities which differ between
+   the before and after collections. Writes make new maps of only the changed
+   collections and entities, so an identical map has no changes."
+  [before after]
+  (set (for [collection-key (into (set (keys before)) (keys after))
+             :let [old-collection (get before collection-key)
+                   new-collection (get after collection-key)]
+             :when (not (identical? old-collection new-collection))
+             entity-id (into (set (keys old-collection)) (keys new-collection))
+             :when (not (identical? (get old-collection entity-id)
+                                    (get new-collection entity-id)))]
+         [collection-key entity-id])))
+
+
 ;;;; Reading and writing
 
 (defn get-all [collection-key]

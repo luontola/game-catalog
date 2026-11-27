@@ -17,6 +17,7 @@
 
 (def config
   {:collection-key :games
+   :entity-name "Game"
    :id-generator spreadsheet/uuid-id-generator
    :sort-by (comp clojure.string/lower-case :game/name)
    :reference-label :game/name

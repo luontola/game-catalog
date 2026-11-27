@@ -1,6 +1,7 @@
 (ns game-catalog.data.persistence-test
   (:require [clojure.java.io :as io]
             [clojure.java.shell :as shell]
+            [clojure.string :as str]
             [clojure.test :refer :all]
             [game-catalog.data.collections :as collections]
             [game-catalog.data.db :as db]
@@ -115,8 +116,9 @@
              "stuff/2.json" :added}]
            (mapv :changed-paths (repository/log *repo* {})))))
 
-  (testing "the commit message describes the changed files"
-    (is (= "Changed stuff/2.json" (first (commit-messages)))))
+  (testing "the commit message describes the changes"
+    (is (str/includes? (first (commit-messages))
+                       "stuff \"2\": deleted")))
 
   (testing "the transaction can replace the commit message"
     (db/transact! {:message "Custom message"}
@@ -163,7 +165,7 @@
   (reset! db/*collections {}))
 
 (deftest load-database!-test
-  (let [options {:collection-keys [:things :stuff]
+  (let [options {:configs {:things {}, :stuff {}}
                  :ignored-paths []
                  :import import-things}]
     (testing "an empty repository: imports the data and commits it once"
@@ -217,7 +219,7 @@
   (with-temp-dir [dir]
     (spit (io/file dir "export_foo.zip") "")
     (let [repo (git/open-repository dir)
-          options {:collection-keys [:things]
+          options {:configs {:things {}}
                    :ignored-paths (persistence/import-file-paths dir dir)
                    :import import-things}]
       (reset-db!)
