@@ -5,7 +5,7 @@
             [game-catalog.testing.browser :as browser]
             [game-catalog.ui.layout :as layout]
             [game-catalog.ui.spreadsheet :as spreadsheet])
-  (:import (com.microsoft.playwright Keyboard Locator$WaitForOptions Page$WaitForConditionOptions Page$WaitForFunctionOptions Route Route$FulfillOptions TimeoutError)
+  (:import (com.microsoft.playwright Keyboard Locator$WaitForOptions Page Page$WaitForConditionOptions Page$WaitForFunctionOptions Route Route$FulfillOptions TimeoutError)
            (com.microsoft.playwright.options WaitForSelectorState)
            (java.util.function Consumer)))
 
@@ -282,9 +282,7 @@
 (defn- fail-requests!
   "Makes the browser's requests to the URL fail, using the handler."
   [url-pattern handler]
-  (.route browser/*page* ^String url-pattern (reify Consumer
-                                               (accept [_ route]
-                                                 (handler route)))))
+  (^[String Consumer] Page/.route browser/*page* ^String url-pattern handler))
 
 (deftest save-error-test
   (.dblclick (browser/locator "td:text-is('Baz')"))

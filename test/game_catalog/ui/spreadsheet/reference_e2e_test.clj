@@ -7,7 +7,7 @@
             [game-catalog.ui.layout :as layout]
             [game-catalog.ui.spreadsheet :as spreadsheet]
             [game-catalog.ui.spreadsheet.reference :as reference])
-  (:import (com.microsoft.playwright Keyboard Locator Locator$GetByRoleOptions Locator$WaitForOptions Page$WaitForConditionOptions Page$WaitForFunctionOptions Route TimeoutError)
+  (:import (com.microsoft.playwright Keyboard Locator Locator$GetByRoleOptions Locator$WaitForOptions Page Page$WaitForConditionOptions Page$WaitForFunctionOptions Route TimeoutError)
            (com.microsoft.playwright.options AriaRole WaitForSelectorState)
            (java.util.function Consumer)))
 
@@ -623,9 +623,7 @@
     (wait-for-picker-open)
     (.type (.keyboard browser/*page*) "Echo")
     (wait-for-picker-results "No matches Create Echo")
-    (.route browser/*page* "**/spreadsheet/things/1/save-reference" (reify Consumer
-                                                                       (accept [_ route]
-                                                                         (.abort ^Route route))))
+    (^[String Consumer] Page/.route browser/*page* "**/spreadsheet/things/1/save-reference" Route/.abort)
 
     (testing "a failed pick closes the picker, and shows the error"
       (press! "Enter")

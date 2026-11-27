@@ -26,10 +26,10 @@
   (let [value (value->string value)]
     (h/html
       [:input.fill-cell (merge {:type "text"
-                      :value value
-                      :data-1p-ignore true} ; for 1Password, https://developer.1password.com/docs/web/compatible-website-design/
-                     input-attrs
-                     (editor-attrs ctx))])))
+                                :value value
+                                :data-1p-ignore true} ; for 1Password, https://developer.1password.com/docs/web/compatible-website-design/
+                               input-attrs
+                               (editor-attrs ctx))])))
 
 (defn parse-form-params [params column]
   (let [field-name (form-field-name column)]
