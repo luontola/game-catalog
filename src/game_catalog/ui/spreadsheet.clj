@@ -181,6 +181,27 @@
                  ((:column/parse-form-params column) params column)))
        (into {})))
 
+(defn- unchanged-form-params
+  "The form parameters which the editor sends when the user saves
+   the entity without changing anything."
+  [config entity]
+  (->> (editable-columns config)
+       (map (fn [column]
+              (let [value (get entity (:column/entity-key column))]
+                [(text/form-field-name column)
+                 (if (sequential? value)
+                   (mapv str value)
+                   (str value))])))
+       (into {})))
+
+(defn normalize-entity
+  "Returns the entity with its field values in the same form as they are
+   after the user saves it without changing anything. Imported data must be
+   normalized, because otherwise the first save would change the entity.
+   The database itself doesn't normalize values: it stores them as they are."
+  [config entity]
+  (merge entity (form-updates config (unchanged-form-params config entity))))
+
 (defn- save-updates!
   "Saves the updated fields of the entity. Returns the up-to-date entity,
    or nil if the entity doesn't exist."

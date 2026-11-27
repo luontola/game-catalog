@@ -398,3 +398,55 @@
 
     (testing "unknown rows"
       (is (= 404 (:status (open-picker! "4" {:column "thing/refy"})))))))
+
+(deftest normalize-entity-test
+  (testing "converts the values to what saving the unchanged form gives"
+    (is (= {:entity/id "1"
+            :thing/texty ""
+            :thing/numbery 123
+            :thing/selecty ""
+            :thing/multiy []
+            :thing/refy []}
+           (spreadsheet/normalize-entity things-config {:entity/id "1"
+                                                        :thing/texty nil
+                                                        :thing/numbery "123"
+                                                        :thing/selecty nil
+                                                        :thing/multiy nil
+                                                        :thing/refy nil}))))
+
+  (testing "keeps the values which are already normalized"
+    (let [entity {:entity/id "1"
+                  :thing/texty "Foo"
+                  :thing/numbery 123
+                  :thing/selecty "Good"
+                  :thing/multiy ["Foo" "Bar"]
+                  :thing/refy ["2" "3"]}]
+      (is (= entity (spreadsheet/normalize-entity things-config entity)))))
+
+  (testing "doesn't change read-only columns or unknown fields"
+    (is (= {:entity/id "1"
+            :thing/back-refy nil
+            :thing/unknown nil
+            :thing/texty ""
+            :thing/numbery nil
+            :thing/selecty ""
+            :thing/multiy []
+            :thing/refy []}
+           (spreadsheet/normalize-entity things-config {:entity/id "1"
+                                                        :thing/back-refy nil
+                                                        :thing/unknown nil}))))
+
+  (testing "saving the entity without changes doesn't change it"
+    (db/init-collection! :things [(spreadsheet/normalize-entity things-config {:entity/id "1"
+                                                                               :thing/numbery "123"
+                                                                               :thing/multiy ["Foo"]
+                                                                               :thing/refy ["1"]})])
+    (let [before (db/get-by-id :things "1")]
+      ((spreadsheet/save-and-continue-handler things-config)
+       {:path-params {:entity-id "1"}
+        :params {"thing/texty" ""
+                 "thing/numbery" "123"
+                 "thing/selecty" ""
+                 "thing/multiy" "Foo"
+                 "thing/refy" "1"}})
+      (is (identical? before (db/get-by-id :things "1"))))))
