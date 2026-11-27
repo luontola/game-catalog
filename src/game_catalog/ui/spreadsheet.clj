@@ -181,6 +181,28 @@
                  ((:column/parse-form-params column) params column)))
        (into {})))
 
+(defn keep-order
+  "Returns the new values in the order of the old values: the old values
+   which are still in the new values keep their order, and the added values
+   go at the end. The browser can't keep the order in which the user added
+   the values, so the order comes from the saved values."
+  [old-values new-values]
+  (let [new-set (set new-values)]
+    (vec (distinct (concat (filter #(contains? new-set %) old-values)
+                           new-values)))))
+
+(defn- keep-list-orders
+  "Applies keep-order to the updated fields whose old and new values are lists."
+  [old-entity updates]
+  (reduce-kv (fn [updates k new-value]
+               (let [old-value (get old-entity k)]
+                 (if (and (sequential? old-value)
+                          (sequential? new-value))
+                   (assoc updates k (keep-order old-value new-value))
+                   updates)))
+             updates
+             updates))
+
 (defn- unchanged-form-params
   "The form parameters which the editor sends when the user saves
    the entity without changing anything."
@@ -200,7 +222,7 @@
    normalized, because otherwise the first save would change the entity.
    The database itself doesn't normalize values: it stores them as they are."
   [config entity]
-  (merge entity (form-updates config (unchanged-form-params config entity))))
+  (merge entity (keep-list-orders entity (form-updates config (unchanged-form-params config entity)))))
 
 (defn- save-updates!
   "Saves the updated fields of the entity. Returns the up-to-date entity,
@@ -210,7 +232,7 @@
     (db/transact!
       (fn []
         (when-some [old-entity (db/get-by-id collection-key entity-id)]
-          (let [new-entity (merge old-entity updates)]
+          (let [new-entity (merge old-entity (keep-list-orders old-entity updates))]
             ;; Rows are saved often and usually only one field has changed, or none.
             ;; Every write would invalidate the database's reverse indexes and make
             ;; a commit, so avoid writes if the data has not changed.

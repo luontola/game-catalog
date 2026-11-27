@@ -55,30 +55,30 @@
     (sort-by sort-key entities)
     entities))
 
-(defn- resolve-references
-  "Returns the referred entities in the target collection's order,
-   followed by the IDs of missing entities."
-  [{:keys [column value] :as ctx}]
-  (let [target-collection (:column/target-collection column)
-        ids (value->ids value)
-        entities (keep #(db/get-by-id target-collection %) ids)
-        found-ids (set (map :entity/id entities))]
-    {:entities (sort-entities (target-config ctx) entities)
-     :missing-ids (remove found-ids ids)}))
-
 (defn entity-item [target-config entity]
   {:id (:entity/id entity)
    :label (entity-label target-config entity)
    :tooltip (entity-tooltip target-config entity)})
 
-(defn- items [ctx]
+(defn- items
+  "Returns the referred entities. Forward references are in the order in
+   which the user added them. Back references have no order of their own,
+   so they are in the target collection's order."
+  [{:keys [column value] :as ctx}]
   (let [target-config (target-config ctx)
-        {:keys [entities missing-ids]} (resolve-references ctx)]
-    (concat (for [entity entities]
-              (entity-item target-config entity))
-            (for [id missing-ids]
-              {:id id
-               :missing? true}))))
+        target-collection (:column/target-collection column)
+        ids (value->ids value)
+        ids (if (:column/back-reference column)
+              (->> ids
+                   (keep #(db/get-by-id target-collection %))
+                   (sort-entities target-config)
+                   (map :entity/id))
+              ids)]
+    (for [id ids]
+      (if-some [entity (db/get-by-id target-collection id)]
+        (entity-item target-config entity)
+        {:id id
+         :missing? true}))))
 
 (defn viewer [{:keys [column mode] :as ctx}]
   (let [target-collection (:column/target-collection column)

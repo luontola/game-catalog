@@ -44,7 +44,7 @@
 (use-fixtures :each (fn [f]
                       (db/init-collection! :things [{:entity/id "1"
                                                      :thing/name "Alfa"
-                                                     :thing/refs ["3" "2"]
+                                                     :thing/refs ["2" "3"]
                                                      :thing/ref "2"}
                                                     {:entity/id "2"
                                                      :thing/name "Bravo"}
@@ -569,7 +569,8 @@
       (open-gate! "pick")
       (wait-for-picker-closed)
       (is (= 0 (.count (browser/locator "dialog"))))
-      (is (= ["Alfa×" "Bravo×" "Charlie×"] (pill-texts refs-cell)))
+      (is (= ["Bravo×" "Charlie×" "Alfa×"] (pill-texts refs-cell))
+          "the new pill is added at the end")
       (is (= {:thing/refs ["2" "3" "1"]}
              (select-keys (db/get-by-id :things "1") [:thing/refs])))
       (is (= [saved-reference] (post-requests))
@@ -606,7 +607,7 @@
     (testing "both changes are saved"
       (open-gate! "save")
       (wait-for-picker-closed)
-      (is (= ["Alfa 2×" "Bravo×" "Charlie×"] (pill-texts refs-cell)))
+      (is (= ["Bravo×" "Charlie×" "Alfa 2×"] (pill-texts refs-cell)))
       (is (= {:thing/name "Alfa 2", :thing/refs ["2" "3" "1"]}
              (select-keys (db/get-by-id :things "1") [:thing/name :thing/refs]))))))
 

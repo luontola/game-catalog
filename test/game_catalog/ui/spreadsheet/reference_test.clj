@@ -53,12 +53,18 @@
                  (.hasAttr a "title") (assoc :title (.attr a "title")))))))
 
 (deftest viewer-test
-  (testing "renders the referred entities as links, in the target collection's order"
+  (testing "renders the referred entities as links, in the order in which they were added"
     (let [doc (render-viewer {:value ["w1" "w2"]})]
-      (is (= "Bar, Foo" (html/visualize-html (str (.body doc)))))
-      (is (= [{:href "/widgets#w2", :text "Bar"}
-              {:href "/widgets#w1", :text "Foo", :title "Size 1"}]
-             (links doc)))))
+      (is (= "Foo, Bar" (html/visualize-html (str (.body doc)))))
+      (is (= [{:href "/widgets#w1", :text "Foo", :title "Size 1"}
+              {:href "/widgets#w2", :text "Bar"}]
+             (links doc))))
+    (is (= "Bar, Foo" (html/visualize-html (str (.body (render-viewer {:value ["w2" "w1"]})))))))
+
+  (testing "renders back references in the target collection's order, because they have no order of their own"
+    (let [back-reference-column (assoc column :column/back-reference :widget/things)]
+      (is (= "Bar, Foo, Gazonk" (html/visualize-html (str (.body (render-viewer {:column back-reference-column
+                                                                                 :value ["w3" "w1" "w2"]}))))))))
 
   (testing "renders a single ID"
     (is (= "Bar" (html/visualize-html (str (reference/viewer {:config config, :column single-column, :value "w2"}))))))
@@ -71,19 +77,19 @@
     (is (= [{:href "/widgets#w4", :text "(no label)"}]
            (links (render-viewer {:value ["w4"]})))))
 
-  (testing "missing entities are shown as their IDs, after the found entities"
+  (testing "missing entities are shown as their IDs, in their place"
     (let [doc (render-viewer {:value ["w404" "w1"]})]
-      (is (= "Foo, w404" (html/visualize-html (str (.body doc)))))
+      (is (= "w404, Foo" (html/visualize-html (str (.body doc)))))
       (is (= "w404" (.text (.selectFirst doc "span.missing"))))))
 
   (testing "edit mode shows plain text without links, so that unsaved changes are not lost"
     (let [doc (render-viewer {:value ["w1" "w2"], :mode :edit})]
-      (is (= "Bar, Foo" (html/visualize-html (str (.body doc)))))
+      (is (= "Foo, Bar" (html/visualize-html (str (.body doc)))))
       (is (empty? (links doc)))))
 
   (testing "the picker shows plain text without links, because it's used in edit mode"
     (let [doc (render-viewer {:value ["w1" "w2"], :mode :pick})]
-      (is (= "Bar, Foo" (html/visualize-html (str (.body doc)))))
+      (is (= "Foo, Bar" (html/visualize-html (str (.body doc)))))
       (is (empty? (links doc))))))
 
 (deftest value-test
@@ -141,9 +147,9 @@
         (is (= "thing/widgets" (.attr hidden "name")))
         (is (= "" (.attr hidden "value"))))
 
-      (testing "the referred entities are pills, in the target collection's order"
-        (is (= [{:value "w1", :text "Foo ×", :title "Size 1"}
-                {:value "w3", :text "Gazonk ×"}]
+      (testing "the referred entities are pills, in the order in which they were added"
+        (is (= [{:value "w3", :text "Gazonk ×"}
+                {:value "w1", :text "Foo ×", :title "Size 1"}]
                (pills doc)))
         (is (= ["things-form-1" "things-form-1"]
                (mapv #(.attr ^Element % "form") (.select doc "[reference-item] > input"))))
@@ -151,7 +157,7 @@
                (mapv #(.attr ^Element % "name") (.select doc "[reference-item] > input")))))
 
       (testing "each pill has a remove button"
-        (is (= ["Remove Foo" "Remove Gazonk"]
+        (is (= ["Remove Gazonk" "Remove Foo"]
                (mapv #(.attr ^Element % "aria-label") (.select doc "[reference-item] button"))))
         (is (= ["button" "button"]
                (mapv #(.attr ^Element % "type") (.select doc "[reference-item] button")))))
@@ -205,8 +211,8 @@
 
   (testing "the buttons have IDs, so that the focus can stay on a button when the editor is rendered again"
     (let [doc (render-editor {:value ["w3" "w1"]})]
-      (is (= ["things-form-1-thing/widgets-remove-w1"
-              "things-form-1-thing/widgets-remove-w3"
+      (is (= ["things-form-1-thing/widgets-remove-w3"
+              "things-form-1-thing/widgets-remove-w1"
               "things-form-1-thing/widgets-add"]
              (mapv #(.id ^Element %) (.select doc "button"))))))
 
@@ -215,11 +221,12 @@
            (pills (render-editor {:value ["w4"]})))))
 
   (testing "missing entities are kept as pills with their IDs, so that saving will not lose them"
-    (let [doc (render-editor {:value ["w404" "w1"]})]
+    (let [doc (render-editor {:value ["w1" "w404"]})]
       (is (= [{:value "w1", :text "Foo ×", :title "Size 1"}
               {:value "w404", :text "w404 ×", :title "Missing reference"}]
              (pills doc)))
-      (is (.hasClass (.last (.select doc "[reference-item]")) "missing")))))
+      (is (= [false true]
+             (mapv #(.hasClass ^Element % "missing") (.select doc "[reference-item]")))))))
 
 (deftest search-test
   (let [ctx {:config config, :column column}
@@ -297,8 +304,8 @@
     (is (= "w1" (reference/remove-reference single-column "w1" "w2")))))
 
 (deftest item-after-test
-  (let [ctx {:config config, :column column, :value ["w1" "w2" "w3"]}]
-    (testing "the items are in the target collection's order: Bar w2, Foo w1, Gazonk w3"
+  (let [ctx {:config config, :column column, :value ["w2" "w1" "w3"]}]
+    (testing "the items are in the order in which they were added"
       (is (= "w1" (reference/item-after ctx "w2")))
       (is (= "w3" (reference/item-after ctx "w1"))))
 

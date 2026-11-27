@@ -127,6 +127,20 @@
               :thing/refy ["1" "2"]}
              (db/get-by-id :things "1"))))
 
+    (testing "lists keep the order in which the user added the values, though the browser sends them in another order"
+      (save! "1" {"thing/multiy" ["Gazonk" "Foo" "Bar"]
+                  "thing/refy" ["" "3" "2" "1"]})
+      (is (= {:thing/multiy ["Foo" "Bar" "Gazonk"]
+              :thing/refy ["1" "2" "3"]}
+             (select-keys (db/get-by-id :things "1") [:thing/multiy :thing/refy])))
+
+      (save! "1" {"thing/multiy" ["Gazonk" "Foo"]
+                  "thing/refy" ["" "3" "1"]})
+      (is (= {:thing/multiy ["Foo" "Gazonk"]
+              :thing/refy ["1" "3"]}
+             (select-keys (db/get-by-id :things "1") [:thing/multiy :thing/refy]))
+          "removing a value keeps the order of the others"))
+
     (testing "does not write to the database when nothing changed"
       (let [collections-before @db/*collections
             response (save! "1" {"thing/texty" "Newer"
@@ -436,17 +450,43 @@
                                                         :thing/back-refy nil
                                                         :thing/unknown nil}))))
 
+  (testing "keeps the order of lists"
+    (let [entity {:entity/id "1"
+                  :thing/multiy ["Gazonk" "Foo"]
+                  :thing/refy ["3" "2"]}]
+      (is (= entity (select-keys (spreadsheet/normalize-entity things-config entity) (keys entity))))))
+
   (testing "saving the entity without changes doesn't change it"
     (db/init-collection! :things [(spreadsheet/normalize-entity things-config {:entity/id "1"
                                                                                :thing/numbery "123"
-                                                                               :thing/multiy ["Foo"]
-                                                                               :thing/refy ["1"]})])
+                                                                               :thing/multiy ["Gazonk" "Foo"]
+                                                                               :thing/refy ["2" "1"]})])
     (let [before (db/get-by-id :things "1")]
       ((spreadsheet/save-and-continue-handler things-config)
        {:path-params {:entity-id "1"}
+        ;; The browser sends the lists in a different order than they were added:
+        ;; the multiselect in the order of the options, and the references in the
+        ;; order of the pills
         :params {"thing/texty" ""
                  "thing/numbery" "123"
                  "thing/selecty" ""
-                 "thing/multiy" "Foo"
-                 "thing/refy" "1"}})
+                 "thing/multiy" ["Foo" "Gazonk"]
+                 "thing/refy" ["" "1" "2"]}})
       (is (identical? before (db/get-by-id :things "1"))))))
+
+(deftest keep-order-test
+  (is (= [] (spreadsheet/keep-order [] [])))
+  (is (= ["a" "b"] (spreadsheet/keep-order [] ["a" "b"])))
+  (is (= [] (spreadsheet/keep-order ["a" "b"] [])))
+
+  (testing "the old values keep their order"
+    (is (= ["b" "a"] (spreadsheet/keep-order ["b" "a"] ["a" "b"]))))
+
+  (testing "the added values go at the end, in the new order"
+    (is (= ["b" "a" "d" "c"] (spreadsheet/keep-order ["b" "a"] ["a" "d" "b" "c"]))))
+
+  (testing "the removed values are removed"
+    (is (= ["c" "a"] (spreadsheet/keep-order ["c" "b" "a"] ["a" "c"]))))
+
+  (testing "no duplicates"
+    (is (= ["a" "b"] (spreadsheet/keep-order ["a" "a"] ["b" "a" "b"])))))
