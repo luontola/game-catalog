@@ -1,13 +1,16 @@
 (ns game-catalog.data.db-test
   (:require [clojure.test :refer :all]
             [game-catalog.data.db :as db]
-            [game-catalog.testing.util :refer [thrown?]]
+            [game-catalog.testing.util :refer [thrown-with-msg? thrown?]]
             [mount.core :as mount]))
 
 (defn reset-collections-fixture [f]
   (mount/start #'db/*collections)
-  (f)
-  (mount/stop))
+  (try
+    (f)
+    (finally
+      (db/set-commit-hook! nil)
+      (mount/stop))))
 
 (use-fixtures :each reset-collections-fixture)
 
@@ -73,21 +76,21 @@
 (deftest save-test
   (testing "adds new entity"
     (let [entity-new {:entity/id "1", :name "New"}]
-      (db/save! :things entity-new)
+      (db/transact! #(db/save! :things entity-new))
       (is (= entity-new (db/get-by-id :things "1")))))
 
   (testing "updates existing entity"
     (let [entity-old {:entity/id "1", :name "Old"}
           entity-new {:entity/id "1", :name "New"}]
       (db/init-collection! :things [entity-old])
-      (db/save! :things entity-new)
+      (db/transact! #(db/save! :things entity-new))
       (is (= entity-new (db/get-by-id :things "1")))))
 
   (testing "doesn't affect other entities"
     (let [entity-1 {:entity/id "1", :name "A"}
           entity-2 {:entity/id "2", :name "B"}]
       (db/init-collection! :things [entity-1])
-      (db/save! :things entity-2)
+      (db/transact! #(db/save! :things entity-2))
       (is (= (set [entity-1 entity-2])
              (set (db/get-all :things))))))
 
@@ -95,37 +98,37 @@
     (let [thing-1 {:entity/id "1", :name "Thing"}
           stuff-1 {:entity/id "1", :name "Stuff"}]
       (db/init-collection! :things [thing-1])
-      (db/save! :stuff stuff-1)
+      (db/transact! #(db/save! :stuff stuff-1))
       (is (= [thing-1] (db/get-all :things)))
       (is (= [stuff-1] (db/get-all :stuff)))))
 
   (testing "error: missing :entity/id"
     (is (thrown? AssertionError
-                 (db/save! :things {:name "No ID"})))))
+                 (db/transact! #(db/save! :things {:name "No ID"}))))))
 
 (deftest delete-test
   (testing "removes existing entity"
     (let [entity {:entity/id "1", :name "A"}]
       (db/init-collection! :things [entity])
-      (db/delete! :things "1")
+      (db/transact! #(db/delete! :things "1"))
       (is (nil? (db/get-by-id :things "1")))
       (is (empty? (db/get-all :things)))))
 
   (testing "non-existent collection does nothing"
-    (db/delete! :nonexistent "1")
+    (db/transact! #(db/delete! :nonexistent "1"))
     (is (nil? (db/get-by-id :nonexistent "1"))))
 
   (testing "non-existent entity does nothing"
     (let [entity {:entity/id "1", :name "A"}]
       (db/init-collection! :things [entity])
-      (db/delete! :things "666")
+      (db/transact! #(db/delete! :things "666"))
       (is (= entity (db/get-by-id :things "1")))))
 
   (testing "doesn't affect other entities"
     (let [entity-1 {:entity/id "1", :name "A"}
           entity-2 {:entity/id "2", :name "B"}]
       (db/init-collection! :things [entity-1 entity-2])
-      (db/delete! :things "1")
+      (db/transact! #(db/delete! :things "1"))
       (is (nil? (db/get-by-id :things "1")))
       (is (= entity-2 (db/get-by-id :things "2")))))
 
@@ -134,7 +137,7 @@
           stuff {:entity/id "1", :name "Stuff"}]
       (db/init-collection! :things [thing])
       (db/init-collection! :stuff [stuff])
-      (db/delete! :things "1")
+      (db/transact! #(db/delete! :things "1"))
       (is (nil? (db/get-by-id :things "1")))
       (is (= stuff (db/get-by-id :stuff "1"))))))
 
@@ -162,11 +165,11 @@
 
   (testing "the index is updated when the collection changes:"
     (testing "save"
-      (db/save! :things {:entity/id "t3", :thing/stuffs ["s1"]})
+      (db/transact! #(db/save! :things {:entity/id "t3", :thing/stuffs ["s1"]}))
       (is (= #{"t1" "t3"} (set (db/referring-ids :things :thing/stuffs "s1")))))
 
     (testing "delete"
-      (db/delete! :things "t1")
+      (db/transact! #(db/delete! :things "t1"))
       (is (= ["t3"] (db/referring-ids :things :thing/stuffs "s1"))))
 
     (testing "init"
@@ -176,3 +179,87 @@
   (testing "the index is not affected by changes to other collections"
     (db/init-collection! :stuff [{:entity/id "x", :thing/stuffs ["s1"]}])
     (is (= ["t5"] (db/referring-ids :things :thing/stuffs "s1")))))
+
+
+(deftest transact-test
+  (testing "writes outside a transaction are not allowed"
+    (is (thrown-with-msg? IllegalStateException #"Writes must be inside db/transact!"
+                          (db/save! :things {:entity/id "1"})))
+    (is (thrown-with-msg? IllegalStateException #"Writes must be inside db/transact!"
+                          (db/delete! :things "1"))))
+
+  (testing "returns what the function returns"
+    (is (= :result (db/transact! (fn [] :result)))))
+
+  (testing "calls the commit hook with the collections before and after, and the options"
+    (db/init-collection! :things [{:entity/id "1", :name "Old"}])
+    (let [*calls (atom [])
+          before @db/*collections]
+      (db/set-commit-hook! (fn [& args] (swap! *calls conj args)))
+      (db/transact! {:message "Foo"}
+                    #(db/save! :things {:entity/id "1", :name "New"}))
+      (is (= [[before
+               {:things {"1" {:entity/id "1", :name "New"}}}
+               {:message "Foo"}]]
+             @*calls))))
+
+  (testing "doesn't call the commit hook if nothing changed"
+    (let [*calls (atom 0)]
+      (db/set-commit-hook! (fn [& _] (swap! *calls inc)))
+      (db/transact! (fn [] (db/get-all :things)))
+      (is (= 0 @*calls))))
+
+  (testing "a nested transaction joins the outer transaction"
+    (db/init-collection! :things [])
+    (let [*calls (atom [])]
+      (db/set-commit-hook! (fn [_before after opts] (swap! *calls conj [after opts])))
+      (db/transact! {:message "Outer"}
+                    (fn []
+                      (db/save! :things {:entity/id "1"})
+                      (db/transact! {:message "Inner"}
+                                    #(db/save! :things {:entity/id "2"}))
+                      (is (= [] @*calls) "no commit before the outer transaction ends")))
+      (is (= [[{:things {"1" {:entity/id "1"}
+                         "2" {:entity/id "2"}}}
+               {:message "Outer"}]]
+             @*calls))))
+
+  (testing "if the function throws, undoes the writes and doesn't call the commit hook"
+    (db/init-collection! :things [{:entity/id "1", :name "Old"}])
+    (let [before @db/*collections
+          *calls (atom 0)]
+      (db/set-commit-hook! (fn [& _] (swap! *calls inc)))
+      (is (thrown-with-msg? RuntimeException #"boom"
+                            (db/transact! (fn []
+                                            (db/save! :things {:entity/id "1", :name "New"})
+                                            (db/save! :things {:entity/id "2", :name "New"})
+                                            (throw (RuntimeException. "boom"))))))
+      (is (identical? before @db/*collections))
+      (is (= 0 @*calls))))
+
+  (testing "if the commit hook throws, undoes the writes"
+    (db/init-collection! :things [{:entity/id "1", :name "Old"}])
+    (let [before @db/*collections]
+      (db/set-commit-hook! (fn [& _] (throw (RuntimeException. "commit failed"))))
+      (is (thrown-with-msg? RuntimeException #"commit failed"
+                            (db/transact! #(db/save! :things {:entity/id "1", :name "New"}))))
+      (is (identical? before @db/*collections))))
+
+  (testing "transactions are serialized"
+    (db/set-commit-hook! nil)
+    (db/init-collection! :things [])
+    (let [first-started (promise)
+          finish-first (promise)
+          first-tx (future (db/transact! (fn []
+                                           (deliver first-started true)
+                                           @finish-first
+                                           (db/save! :things {:entity/id "1"}))))
+          _ @first-started
+          second-tx (future (db/transact! (fn []
+                                            ;; Sees the first transaction's write
+                                            (db/get-by-id :things "1"))))]
+      (Thread/sleep 10)
+      (is (not (realized? second-tx)) "the second transaction waits for the first")
+      (deliver finish-first true)
+      @first-tx
+      (is (= {:entity/id "1"} (deref second-tx 1000 :timeout))))))

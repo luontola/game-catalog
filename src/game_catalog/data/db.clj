@@ -1,8 +1,61 @@
 (ns game-catalog.data.db
-  (:require [mount.core :as mount]))
+  (:require [mount.core :as mount])
+  (:import (java.util.concurrent.locks ReentrantLock)))
 
 (mount/defstate *collections
   :start (atom {}))
+
+
+;;;; Transactions
+
+(def ^:private ^ReentrantLock write-lock (ReentrantLock.))
+
+(defonce ^:private *commit-hook (atom nil))
+
+(defn set-commit-hook!
+  "Sets the function which transact! calls as (hook before after opts),
+   where before and after are the collections. nil means no hook."
+  [hook]
+  (reset! *commit-hook hook))
+
+(defn- assert-in-transaction []
+  (when-not (.isHeldByCurrentThread write-lock)
+    (throw (IllegalStateException. "Writes must be inside db/transact!"))))
+
+(defn transact!
+  "Runs f while holding the write lock, so that writes are serialized and
+   f can read and write without races. After f, calls the commit hook with
+   the collections before and after f, if they changed. If f or the hook
+   throws, puts the collections back as they were before f, and rethrows.
+   Returns what f returns.
+
+   A nested transact! joins the outer transaction, and its opts are ignored.
+   opts is passed to the hook, for example {:message \"...\"} to replace
+   the generated commit message."
+  ([f]
+   (transact! nil f))
+  ([opts f]
+   (if (.isHeldByCurrentThread write-lock)
+     (f)
+     (do
+       (.lock write-lock)
+       (try
+         (let [before @*collections]
+           (try
+             (let [result (f)
+                   after @*collections]
+               (when-some [hook @*commit-hook]
+                 (when-not (identical? before after)
+                   (hook before after opts)))
+               result)
+             (catch Throwable t
+               (reset! *collections before)
+               (throw t))))
+         (finally
+           (.unlock write-lock)))))))
+
+
+;;;; Reading and writing
 
 (defn get-all [collection-key]
   (vals (get @*collections collection-key)))
@@ -11,14 +64,20 @@
   (get-in @*collections [collection-key entity-id]))
 
 (defn save! [collection-key entity]
+  (assert-in-transaction)
   (let [entity-id (:entity/id entity)]
     (assert entity-id "entity was missing :entity/id")
     (swap! *collections assoc-in [collection-key entity-id] entity)))
 
 (defn delete! [collection-key entity-id]
+  (assert-in-transaction)
   (swap! *collections update collection-key dissoc entity-id))
 
-(defn init-collection! [collection-key entities]
+(defn init-collection!
+  "Replaces the collection's entities. This is for loading the data at startup,
+   and for setting up tests, so it is not a write: it doesn't need a transaction,
+   and it doesn't call the commit hook."
+  [collection-key entities]
   (let [entities-by-id (->> entities
                             (map (fn [entity]
                                    (let [entity-id (:entity/id entity)]

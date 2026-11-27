@@ -207,16 +207,18 @@
    or nil if the entity doesn't exist."
   [config entity-id updates]
   (let [collection-key (:collection-key config)]
-    (when-some [old-entity (db/get-by-id collection-key entity-id)]
-      (let [new-entity (merge old-entity updates)]
-        ;; Rows are saved often and usually only one field has changed, or none.
-        ;; Every write would invalidate the database's reverse indexes, so avoid
-        ;; writes if the data has not changed.
-        (when (not= old-entity new-entity)
-          (db/save! collection-key new-entity)
-          (log/info (str "Saved " (name collection-key) " " entity-id ":")
-                    (pr-str new-entity)))
-        new-entity))))
+    (db/transact!
+      (fn []
+        (when-some [old-entity (db/get-by-id collection-key entity-id)]
+          (let [new-entity (merge old-entity updates)]
+            ;; Rows are saved often and usually only one field has changed, or none.
+            ;; Every write would invalidate the database's reverse indexes and make
+            ;; a commit, so avoid writes if the data has not changed.
+            (when (not= old-entity new-entity)
+              (db/save! collection-key new-entity)
+              (log/info (str "Saved " (name collection-key) " " entity-id ":")
+                        (pr-str new-entity)))
+            new-entity))))))
 
 (defn- save-form!
   "Saves the form fields which the request has. Returns the up-to-date entity,
@@ -296,35 +298,43 @@
     (let [collection-key (:collection-key config)
           focus-index (or (some-> (get-in request [:params :focusIndex]) parse-long)
                           (first-editable-index config))
-          entity (assoc (blank-entity config)
-                   :entity/id ((:id-generator config) collection-key))]
-      (db/save! collection-key entity)
+          entity (db/transact!
+                   (fn []
+                     ;; The ID generator may read the database
+                     (let [entity (assoc (blank-entity config)
+                                    :entity/id ((:id-generator config) collection-key))]
+                       (db/save! collection-key entity)
+                       entity)))]
       (log/info (str "Created " (name collection-key) " " (:entity/id entity)))
       (html/response (edit-row config entity focus-index)))))
 
 (defn delete-row-handler [config]
   (fn [request]
     (let [collection-key (:collection-key config)
-          entity-id (get-in request [:path-params :entity-id])
-          entity (db/get-by-id collection-key entity-id)
-          referring-entities (when entity
-                               (reference/referring-entities config entity-id))]
-      (cond
-        (nil? entity)
-        (row-not-found)
+          entity-id (get-in request [:path-params :entity-id])]
+      ;; The checks are in the same transaction as the delete, so that no other
+      ;; request can add a reference to the entity between them
+      (db/transact!
+        (fn []
+          (let [entity (db/get-by-id collection-key entity-id)
+                referring-entities (when entity
+                                     (reference/referring-entities config entity-id))]
+            (cond
+              (nil? entity)
+              (row-not-found)
 
-        (seq referring-entities)
-        (error-response 409 (str "Cannot delete this row, because other rows refer to it:\n"
-                                 (->> referring-entities
-                                      (map (fn [{:keys [collection-key label]}]
-                                             (str "- " (name collection-key) ": " label)))
-                                      (str/join "\n"))))
+              (seq referring-entities)
+              (error-response 409 (str "Cannot delete this row, because other rows refer to it:\n"
+                                       (->> referring-entities
+                                            (map (fn [{:keys [collection-key label]}]
+                                                   (str "- " (name collection-key) ": " label)))
+                                            (str/join "\n"))))
 
-        :else
-        (do
-          (db/delete! collection-key entity-id)
-          (log/info (str "Deleted " (name collection-key) " " entity-id))
-          (http-response/ok ""))))))
+              :else
+              (do
+                (db/delete! collection-key entity-id)
+                (log/info (str "Deleted " (name collection-key) " " entity-id))
+                (http-response/ok "")))))))))
 
 (defn- find-reference-column [config field-name]
   (->> (:columns config)
@@ -418,44 +428,53 @@
   (fn [request]
     (let [params (:params request)
           entity-id (get-in request [:path-params :entity-id])
-          old-entity (db/get-by-id (:collection-key config) entity-id)
           column (find-reference-column config (:column params))
-          target-collection (:column/target-collection column)
           ctx {:config config
                :column column}
           create? (contains? params :create)
-          target-id (:target params)
-          remove-id (:remove params)]
-      ;; All the checks are before the writes, so that a failed request changes nothing
-      (cond
-        (nil? column)
-        (error-response 404 "Column not found")
+          remove-id (:remove params)
+          ;; The checks are in the same transaction as the writes, so that
+          ;; a failed request changes nothing, and the checked rows can't be
+          ;; deleted before the writes. The response is rendered afterwards.
+          result (db/transact!
+                   (fn []
+                     (let [old-entity (db/get-by-id (:collection-key config) entity-id)
+                           target-collection (:column/target-collection column)
+                           target-id (:target params)]
+                       (cond
+                         (nil? column)
+                         {:error (error-response 404 "Column not found")}
 
-        (nil? old-entity)
-        (row-not-found)
+                         (nil? old-entity)
+                         {:error (row-not-found)}
 
-        (and create? (not (reference/creatable? ctx)))
-        (error-response 400 "Cannot create entities in the target collection")
+                         (and create? (not (reference/creatable? ctx)))
+                         {:error (error-response 400 "Cannot create entities in the target collection")}
 
-        (and create? (str/blank? (:create params)))
-        (error-response 400 "Cannot create an entity without a label")
+                         (and create? (str/blank? (:create params)))
+                         {:error (error-response 400 "Cannot create an entity without a label")}
 
-        (and target-id (nil? (db/get-by-id target-collection target-id)))
-        (error-response 404 "The picked row was not found. It was probably deleted.")
+                         (and target-id (nil? (db/get-by-id target-collection target-id)))
+                         {:error (error-response 404 "The picked row was not found. It was probably deleted.")}
 
-        :else
-        (let [target-id (if create?
-                          (create-reference-target! ctx (:create params))
-                          target-id)
-              entity-key (:column/entity-key column)
-              updates (form-updates config params)
-              ;; The form has the references which the user sees. The saved
-              ;; references are the fallback for requests without the form.
-              old-value (get updates entity-key (get old-entity entity-key))
-              new-value (cond-> old-value
-                          target-id (as-> $ (reference/add-reference column $ target-id))
-                          remove-id (as-> $ (reference/remove-reference column $ remove-id)))
-              entity (save-updates! config entity-id (assoc updates entity-key new-value))
+                         :else
+                         (let [target-id (if create?
+                                           (create-reference-target! ctx (:create params))
+                                           target-id)
+                               entity-key (:column/entity-key column)
+                               updates (form-updates config params)
+                               ;; The form has the references which the user sees. The saved
+                               ;; references are the fallback for requests without the form.
+                               old-value (get updates entity-key (get old-entity entity-key))
+                               new-value (cond-> old-value
+                                           target-id (as-> $ (reference/add-reference column $ target-id))
+                                           remove-id (as-> $ (reference/remove-reference column $ remove-id)))]
+                           {:entity (save-updates! config entity-id (assoc updates entity-key new-value))
+                            :old-value old-value
+                            :target-id target-id})))))]
+      (if-some [error (:error result)]
+        error
+        (let [{:keys [entity old-value target-id]} result
               ;; The focus was on the remove button, which the response doesn't have
               focus-item (when remove-id
                            (reference/item-after (assoc ctx :value old-value) remove-id))]

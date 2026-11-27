@@ -290,7 +290,7 @@
   (is (= "1:0:INPUT" (wait-for-focus "1:0:INPUT")))
 
   (testing "a failed save shows the error message from the backend"
-    (db/delete! :things "1")
+    (db/transact! #(db/delete! :things "1"))
     (press! "ControlOrMeta+a")
     (.type (keyboard) "Grault")
     (press! "Tab")
@@ -302,7 +302,7 @@
     (is (= "Grault" (input-value "thing/foo"))))
 
   (testing "the next successful save removes the error, and saves also the earlier changes"
-    (db/save! :things {:entity/id "1"})
+    (db/transact! #(db/save! :things {:entity/id "1"}))
     (press! "ControlOrMeta+a")
     (.type (keyboard) "Garply")
     (press! "Shift+Tab")
