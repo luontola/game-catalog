@@ -1,6 +1,7 @@
 (ns game-catalog.ui.spreadsheet
   (:require [clojure.string :as str]
             [clojure.tools.logging :as log]
+            [game-catalog.data.change-description :as change-description]
             [game-catalog.data.db :as db]
             [game-catalog.infra.hiccup :as h]
             [game-catalog.infra.html :as html]
@@ -330,10 +331,27 @@
       (log/info (str "Created " (name collection-key) " " (:entity/id entity)))
       (html/response (edit-row config entity focus-index)))))
 
-(defn delete-row-handler [config]
+(defn- confirm-delete-response
+  "Asks the user to confirm deleting a row which other rows refer to.
+   The frontend sends the request again with confirm=true."
+  [config referring-entities]
+  (let [collections @db/*collections]
+    (-> (error-response 409 (str "Other rows refer to this row:\n"
+                                 (->> referring-entities
+                                      (map (fn [{:keys [collection-key entity-id]}]
+                                             (str "- " (change-description/entity-description (:target-configs config) collections collection-key entity-id))))
+                                      (str/join "\n"))
+                                 "\n\nDelete it, and remove the references to it?"))
+        (response/header "Confirm-Delete" "true"))))
+
+(defn delete-row-handler
+  "Deletes the row. If other rows refer to it, the request must have
+   confirm=true, and the references to it are removed too."
+  [config]
   (fn [request]
     (let [collection-key (:collection-key config)
-          entity-id (get-in request [:path-params :entity-id])]
+          entity-id (get-in request [:path-params :entity-id])
+          confirmed? (= "true" (get-in request [:params :confirm]))]
       ;; The checks are in the same transaction as the delete, so that no other
       ;; request can add a reference to the entity between them
       (db/transact!
@@ -345,17 +363,17 @@
               (nil? entity)
               (row-not-found)
 
-              (seq referring-entities)
-              (error-response 409 (str "Cannot delete this row, because other rows refer to it:\n"
-                                       (->> referring-entities
-                                            (map (fn [{:keys [collection-key label]}]
-                                                   (str "- " (name collection-key) ": " label)))
-                                            (str/join "\n"))))
+              (and (seq referring-entities)
+                   (not confirmed?))
+              (confirm-delete-response config referring-entities)
 
               :else
               (do
                 (db/delete! collection-key entity-id)
-                (log/info (str "Deleted " (name collection-key) " " entity-id))
+                (log/info (str "Deleted " (name collection-key) " " entity-id)
+                          (if (seq referring-entities)
+                            (str "and the references from " (pr-str (mapv (juxt :collection-key :entity-id) referring-entities)))
+                            ""))
                 (http-response/ok "")))))))))
 
 (defn- find-reference-column [config field-name]

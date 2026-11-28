@@ -23,16 +23,37 @@ if (contextMenu) {
         }
     })
 
+    function deleteRow(row, confirmed) {
+        const {entityType, entityId} = getEntityInfo(row)
+        htmx.ajax('POST', `/spreadsheet/${entityType}/${entityId}/delete${confirmed ? '?confirm=true' : ''}`, {
+            target: row,
+            swap: 'delete'
+        })
+    }
+
     contextMenu.querySelector('#context-menu-delete').addEventListener('click', () => {
         if (!currentRow) {
             return
         }
-        const {entityType, entityId} = getEntityInfo(currentRow)
-        htmx.ajax('POST', `/spreadsheet/${entityType}/${entityId}/delete`, {
-            target: currentRow,
-            swap: 'delete'
-        })
+        deleteRow(currentRow, false)
         contextMenu.hidePopover()
+    })
+
+    // Deleting a row which other rows refer to needs a confirmation.
+    // The server's response has the question, and errors.js doesn't show it as an error.
+    document.addEventListener('htmx:response:error', (e) => {
+        const ctx = e.detail.ctx
+        if (ctx.response.headers.get('Confirm-Delete') !== 'true') {
+            return
+        }
+        ctx.swap = 'none'
+        const row = ctx.target
+        // After the response is handled, so that the dialog doesn't block htmx
+        setTimeout(() => {
+            if (row.isConnected && confirm(ctx.text)) {
+                deleteRow(row, true)
+            }
+        }, 0)
     })
 
     // Open context menu by right-clicking a table cell

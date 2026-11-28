@@ -206,35 +206,42 @@
       (is (= 404 (:status (save! "2" {})))))))
 
 (deftest delete-row-handler-test
-  (let [config (assoc things-config :target-configs {:things things-config})
-        delete! (fn [entity-id]
+  (let [config (assoc things-config :target-configs {:things (assoc things-config :reference-label :thing/texty)})
+        delete! (fn [entity-id params]
                   ((spreadsheet/delete-row-handler config)
-                   {:path-params {:entity-id entity-id}}))]
+                   {:path-params {:entity-id entity-id}
+                    :params params}))]
     (init-things! [{:entity/id "1"
                     :thing/texty "Foo"
-                    :thing/refy ["2"]
-                    :thing/back-refy []}
+                    :thing/refy ["2"]}
                    {:entity/id "2"
-                    :thing/texty "Bar"
-                    :thing/back-refy ["1"]}])
+                    :thing/texty "Bar"}
+                   {:entity/id "3"
+                    :thing/texty "Gazonk"}])
 
-    (testing "rows which other rows refer to cannot be deleted"
-      (let [response (delete! "2")]
-        (is (= 409 (:status response)))
-        (is (= "Cannot delete this row, because other rows refer to it:\n- things: 1"
-               (:body response)))
+    (testing "rows which no other rows refer to are deleted"
+      (is (= 200 (:status (delete! "3" {}))))
+      (is (nil? (db/get-by-id :things "3"))))
+
+    (testing "rows which other rows refer to need a confirmation"
+      (let [response (delete! "2" {})]
+        (is (= {:status 409
+                :headers {"Content-Type" "text/plain; charset=utf-8"
+                          "Confirm-Delete" "true"}
+                :body (str "Other rows refer to this row:\n"
+                           "- things \"Foo\"\n"
+                           "\n"
+                           "Delete it, and remove the references to it?")}
+               response))
         (is (some? (db/get-by-id :things "2")))))
 
-    (testing "rows which no other rows refer to can be deleted"
-      (is (= 200 (:status (delete! "1"))))
-      (is (nil? (db/get-by-id :things "1"))))
-
-    (testing "after the referring row was deleted, the referred row can be deleted"
-      (is (= 200 (:status (delete! "2"))))
-      (is (nil? (db/get-by-id :things "2"))))
+    (testing "after the confirmation, the row and the references to it are deleted"
+      (is (= 200 (:status (delete! "2" {:confirm "true"}))))
+      (is (nil? (db/get-by-id :things "2")))
+      (is (= [] (:thing/refy (db/get-by-id :things "1")))))
 
     (testing "unknown rows"
-      (is (= 404 (:status (delete! "3")))))))
+      (is (= 404 (:status (delete! "4" {:confirm "true"})))))))
 
 (deftest reference-search-handler-test
   (let [config (assoc things-config :target-configs {:things things-config})

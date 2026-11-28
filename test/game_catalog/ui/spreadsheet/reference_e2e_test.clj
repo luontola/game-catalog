@@ -7,7 +7,7 @@
             [game-catalog.ui.layout :as layout]
             [game-catalog.ui.spreadsheet :as spreadsheet]
             [game-catalog.ui.spreadsheet.reference :as reference])
-  (:import (com.microsoft.playwright Keyboard Locator Locator$GetByRoleOptions Locator$WaitForOptions Page Page$WaitForConditionOptions Page$WaitForFunctionOptions Route TimeoutError)
+  (:import (com.microsoft.playwright Dialog Keyboard Locator Locator$GetByRoleOptions Locator$WaitForOptions Page Page$WaitForConditionOptions Page$WaitForFunctionOptions Route TimeoutError)
            (com.microsoft.playwright.options AriaRole WaitForSelectorState)
            (java.util.function Consumer)))
 
@@ -213,26 +213,61 @@
     (.reload browser/*page*)
     (is (= "BODY" (focused)))))
 
-(deftest blocked-delete-test
-  (testing "deleting a row which other rows refer to shows an error, and the row stays"
-    (browser/right-click (browser/locator "td:text-is('Bravo')"))
-    (.click (browser/locator "#context-menu-delete"))
-    (.waitFor (browser/locator ".status-bar"))
-    (is (= "Cannot delete this row, because other rows refer to it:\n- things: Alfa"
-           (.textContent (browser/locator ".status-bar-message"))))
-    (is (= 1 (.count (browser/locator "tr[id='2']")))))
+(defn- answer-next-dialog!
+  "Answers the next confirm dialog. Returns a promise of its message."
+  [accept?]
+  (let [message (promise)]
+    (.onceDialog browser/*page* (reify Consumer
+                                  (accept [_ dialog]
+                                    (let [dialog ^Dialog dialog]
+                                      (deliver message (.message dialog))
+                                      (if accept?
+                                        (.accept dialog)
+                                        (.dismiss dialog))))))
+    message))
 
-  (testing "the error message can be closed"
-    (.click (browser/locator ".status-bar-close"))
-    (is (.isHidden (browser/locator ".status-bar"))))
+(defn- wait-for-dialog [message]
+  (.waitForCondition browser/*page* #(realized? message))
+  @message)
 
-  (testing "deleting a row which no other rows refer to works"
-    (browser/right-click (browser/locator "td:text-is('Alfa')"))
-    (.click (browser/locator "#context-menu-delete"))
-    (.waitFor (browser/locator "tr[id='1']")
-              (-> (Locator$WaitForOptions.)
-                  (.setState WaitForSelectorState/DETACHED)))
-    (is (.isHidden (browser/locator ".status-bar")))))
+(defn- delete-row! [name]
+  (browser/right-click (browser/locator (str "td:text-is('" name "')")))
+  (.click (browser/locator "#context-menu-delete")))
+
+(defn- wait-for-deleted [row-id]
+  (.waitFor (browser/locator (str "tr[id='" row-id "']"))
+            (-> (Locator$WaitForOptions.)
+                (.setState WaitForSelectorState/DETACHED))))
+
+(deftest confirm-delete-test
+  (testing "deleting a row which other rows refer to asks for a confirmation"
+    (let [message (answer-next-dialog! false)]
+      (delete-row! "Bravo")
+      (is (= (str "Other rows refer to this row:\n"
+                  "- things \"Alfa\"\n"
+                  "\n"
+                  "Delete it, and remove the references to it?")
+             (wait-for-dialog message)))))
+
+  (testing "cancel: the row stays, and there is no error"
+    (is (= 1 (.count (browser/locator "tr[id='2']"))))
+    (is (.isHidden (browser/locator ".status-bar")))
+    (is (some? (db/get-by-id :things "2"))))
+
+  (testing "OK: the row and the references to it are deleted"
+    (let [message (answer-next-dialog! true)]
+      (delete-row! "Bravo")
+      (wait-for-dialog message)
+      (wait-for-deleted "2")
+      (is (nil? (db/get-by-id :things "2")))
+      ;; Only the references which have a back reference column are removed
+      (is (= ["3"] (:thing/refs (db/get-by-id :things "1"))))
+      (is (.isHidden (browser/locator ".status-bar")))))
+
+  (testing "deleting a row which no other rows refer to doesn't ask"
+    (delete-row! "Delta")
+    (wait-for-deleted "4")
+    (is (nil? (db/get-by-id :things "4")))))
 
 (defn- wait-for-edit-mode []
   (.waitFor (browser/locator "tr.editing")))

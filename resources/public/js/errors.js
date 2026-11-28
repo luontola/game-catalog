@@ -64,6 +64,10 @@ document.addEventListener('htmx:response:error', (e) => {
     const ctx = e.detail.ctx
     // htmx swaps also error responses, which would for example replace the row with the error message
     ctx.swap = 'none'
+    // Not an error, but a question to the user, which context-menu.js asks
+    if (ctx.response.headers.get('Confirm-Delete') === 'true') {
+        return
+    }
     // Our backend's error messages are plain text. Other errors could be anything, for example a stack trace.
     const contentType = ctx.response.headers.get('content-type') ?? ''
     const message = contentType.startsWith('text/plain') && ctx.text.trim() !== ''
