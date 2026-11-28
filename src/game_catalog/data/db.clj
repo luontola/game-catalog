@@ -77,29 +77,49 @@
 ;; field, and save! and delete! keep them in sync with the forward references.
 ;; New links go to the end of the list, so the lists are in the user's order.
 
+(defn- validate-back-reference-columns!
+  "Throws if a forward reference column has no back reference column in
+   its target collection, because then the database couldn't keep the
+   references in sync: deleting the target would leave them dangling."
+  [configs fields]
+  (let [synced (set (map (juxt :source-collection :source-field) fields))
+        missing (for [[collection-key config] configs
+                      column (:columns config)
+                      :when (and (:column/target-collection column)
+                                 (not (:column/back-reference column))
+                                 (not (contains? synced [collection-key (:column/entity-key column)])))]
+                  [collection-key (:column/entity-key column)])]
+    (when (seq missing)
+      (throw (ex-info (str "Reference columns without a back reference column in the target collection: "
+                           (pr-str (vec (sort missing))))
+                      {:columns (vec (sort missing))})))))
+
 (defn back-reference-fields
   "Returns the back reference columns of the collection configs:
    [{:collection-key :games              ; the entities which have the field
      :field :game/purchases              ; the back reference column's entity key
      :source-collection :purchases       ; the entities which refer to them
      :source-field :purchase/base-games  ; the forward reference field
-     :single? false}]                    ; whether the forward field has only one ID"
+     :single? false}]                    ; whether the forward field has only one ID
+   Throws if a forward reference column has no back reference column."
   [configs]
-  (->> (for [[collection-key config] configs
-             column (:columns config)
-             :when (:column/back-reference column)
-             :let [source-collection (:column/target-collection column)
-                   source-field (:column/back-reference column)
-                   source-column (->> (get-in configs [source-collection :columns])
-                                      (filter #(= source-field (:column/entity-key %)))
-                                      first)]]
-         {:collection-key collection-key
-          :field (:column/entity-key column)
-          :source-collection source-collection
-          :source-field source-field
-          :single? (false? (:column/multiple? source-column))})
-       (sort-by (juxt :collection-key :field))
-       vec))
+  (let [fields (->> (for [[collection-key config] configs
+                          column (:columns config)
+                          :when (:column/back-reference column)
+                          :let [source-collection (:column/target-collection column)
+                                source-field (:column/back-reference column)
+                                source-column (->> (get-in configs [source-collection :columns])
+                                                   (filter #(= source-field (:column/entity-key %)))
+                                                   first)]]
+                      {:collection-key collection-key
+                       :field (:column/entity-key column)
+                       :source-collection source-collection
+                       :source-field source-field
+                       :single? (false? (:column/multiple? source-column))})
+                    (sort-by (juxt :collection-key :field))
+                    vec)]
+    (validate-back-reference-columns! configs fields)
+    fields))
 
 (defonce ^:private *back-reference-fields (atom []))
 

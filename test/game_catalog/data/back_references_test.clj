@@ -84,7 +84,11 @@
            :source-collection :things
            :source-field :thing/widgets
            :single? false}]
-         fields)))
+         fields))
+
+  (testing "every reference column needs a back reference column, so that the references can be kept in sync"
+    (is (thrown-with-msg? Exception #"Reference columns without a back reference column in the target collection: \[\[:things :thing/widget\]\]"
+                          (db/back-reference-fields (update-in configs [:widgets :columns] #(vec (remove (comp #{:thing/widget} :column/back-reference) %))))))))
 
 
 ;;;; Sync
