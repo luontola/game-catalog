@@ -120,8 +120,8 @@
           {}
           entities))
 
-(defn- reverse-index [collection-key field]
-  (let [collection (get @*collections collection-key)
+(defn- reverse-index [collections collection-key field]
+  (let [collection (get collections collection-key)
         cache-key [collection-key field]
         cached (get @*reverse-indexes cache-key)]
     (if (and cached (identical? collection (:collection cached)))
@@ -131,8 +131,16 @@
                                                  :index index})
         index))))
 
+(defn referring-ids-in
+  "Returns the IDs of the entities in the collection whose field refers to
+   the target ID, in the given collections, for example the collections
+   before or after a transaction. The field may contain a single ID or a
+   sequence of IDs."
+  [collections collection-key field target-id]
+  (get (reverse-index collections collection-key field) target-id []))
+
 (defn referring-ids
   "Returns the IDs of the entities in the collection whose field refers to
    the target ID. The field may contain a single ID or a sequence of IDs."
   [collection-key field target-id]
-  (get (reverse-index collection-key field) target-id []))
+  (referring-ids-in @*collections collection-key field target-id))

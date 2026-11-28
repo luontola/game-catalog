@@ -223,6 +223,18 @@
                  (str/split-lines)
                  (first)))))))
 
+(deftest large-change-test
+  (testing "a body of more than 50 lines is left out, because the diff shows the changes"
+    (let [things (fn [n]
+                   (for [i (range n)]
+                     {:entity/id (str "t" i)
+                      :thing/name (str "Thing " i)}))]
+      ;; Each created thing has two lines in the body: the entity and its name.
+      ;; The message has the subject, an empty line and the body.
+      (is (= (+ 2 50) (count (str/split-lines (message (collections) (apply collections (things 25)))))))
+      (is (= "Changed 26 rows"
+             (message (collections) (apply collections (things 26))))))))
+
 (deftest clean-values-test
   (testing "whitespace becomes one space, and control characters are removed"
     (is (= "Thing \"Gazonk\": Name changed from \"Gazonk\" to \"Foo Bar Baz Gazonk\""

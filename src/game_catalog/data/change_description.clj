@@ -142,6 +142,7 @@
 (def ^:private max-subject-length 100)
 (def ^:private max-subject-value-length 40)
 (def ^:private max-body-value-length 200)
+(def ^:private max-body-lines 50)
 
 (defn- clean
   "Makes the text fit on one line, and removes control characters, which
@@ -162,6 +163,36 @@
   (str/join " " (cond-> [entity-name]
                   label (conj (quoted label max-length))
                   tooltip (conj (str "(" (clean tooltip max-length) ")")))))
+
+(defn entity-description
+  "Describes the entity for the user, for example: Game \"Portal 2\" (tooltip).
+   An entity which doesn't exist is described by its ID."
+  [configs collections collection-key entity-id]
+  (let [config (get configs collection-key)
+        entity-name (or (:entity-name config)
+                        (name collection-key))]
+    (if-some [entity (get-in collections [collection-key entity-id])]
+      (entity-title {:entity-name entity-name
+                     :label (entity-label config entity)
+                     :tooltip (entity-tooltip config entity)}
+                    max-body-value-length)
+      (str entity-name " " (quoted entity-id max-body-value-length)))))
+
+(defn quoted-label
+  "Returns the entity's label in quotes, as the values of reference fields
+   are shown. An entity which doesn't exist is shown as its ID."
+  [configs collections collection-key entity-id]
+  (quoted (target-label configs collections collections collection-key entity-id)
+          max-body-value-length))
+
+(defn message
+  "Returns a commit message with the subject and the body lines. The body is
+   left out if it has too many lines: the diff shows the changes anyway."
+  [subject body-lines]
+  (if (or (empty? body-lines)
+          (< max-body-lines (count body-lines)))
+    subject
+    (str subject "\n\n" (str/join "\n" body-lines))))
 
 (defn- quoted-list [values max-length]
   (str/join ", " (map #(quoted % max-length) values)))
@@ -211,17 +242,16 @@
        (map #(str (entity-title % max-length) ": " (summary % detail max-length)))
        (str/join "; ")))
 
-(defn- body [changes]
-  (->> changes
-       (map (fn [{:keys [action fields] :as change}]
-              (str/join "\n" (cons (str (entity-title change max-body-value-length)
-                                        (case action
-                                          :created ": created"
-                                          :deleted ": deleted"
-                                          :modified ":"))
-                                   (for [field fields]
-                                     (str "- " (field-description action field max-body-value-length)))))))
-       (str/join "\n")))
+(defn- body-lines [changes]
+  (mapcat (fn [{:keys [action fields] :as change}]
+            (cons (str (entity-title change max-body-value-length)
+                       (case action
+                         :created ": created"
+                         :deleted ": deleted"
+                         :modified ":"))
+                  (for [field fields]
+                    (str "- " (field-description action field max-body-value-length)))))
+          changes))
 
 (defn commit-message
   "Returns a commit message which describes the changes for the user.
@@ -233,7 +263,8 @@
 
    The body has all the changes. It is left out when the subject already has
    them: each entity has only one changed field, or it was created or deleted
-   without any values, and no value was cut short."
+   without any values, and no value was cut short. It is also left out if it
+   would have more than 50 lines."
   [configs before after]
   (let [changes (entity-changes configs before after)]
     (when (seq changes)
@@ -253,6 +284,5 @@
                                        (= 1 (count fields))
                                        (empty? fields)))
                                    changes))]
-        (if complete?
-          subject-line
-          (str subject-line "\n\n" (body changes)))))))
+        (message subject-line (when-not complete?
+                                (body-lines changes)))))))
