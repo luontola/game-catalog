@@ -236,7 +236,7 @@
                :kept-target-id "w1"}]
              (:fixes result)))))
 
-  (testing "files without back reference fields, as before they were added"
+  (testing "a new back reference column: the files don't have its field yet"
     (let [old-files (->> collections
                          (mapcat (fn [[collection-key entities]]
                                    (for [entity (vals entities)]
@@ -306,18 +306,18 @@
           options {:configs configs
                    :ignored-paths []
                    :import #(throw (AssertionError. "should not import"))}]
-      ;; A repository from before the back references were in the files
+      ;; The widgets' files don't have the fields of new back reference columns
       (repository/commit! repo {:changes (-> consistent-files
                                              (with-file :widgets {:entity/id "w1", :widget/name "Gazonk"})
                                              (with-file :widgets {:entity/id "w2", :widget/name "Qux"}))
-                                :message "Old commit"
+                                :message "Commit"
                                 :author persistence/app-author})
 
       (testing "the files are fixed in one commit"
         (persistence/load-database! repo options)
         (is (= collections @db/*collections))
         (is (= consistent-files (repository/read-files repo)))
-        (is (= ["Data recovery: 4 fixes in 2 files" "Old commit"]
+        (is (= ["Data recovery: 4 fixes in 2 files" "Commit"]
                (map #(first (str/split-lines %)) (commits repo)))))
 
       (testing "the next start doesn't commit"
