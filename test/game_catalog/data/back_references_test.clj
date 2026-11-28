@@ -4,13 +4,12 @@
             [game-catalog.data.db :as db]
             [game-catalog.data.persistence :as persistence]
             [game-catalog.data.repository :as repository]
-            [game-catalog.infra.json :as json]
             [game-catalog.testing.fake-repository :as fake]
             [game-catalog.testing.util :refer [thrown-with-msg?]]
             [mount.core :as mount])
   (:import (java.util Random)))
 
-;; Things refer to widgets. The widgets' files have the back references.
+;; Things refer to widgets. The widgets have the back references.
 (def configs
   {:things {:collection-key :things
             :entity-name "Thing"
@@ -41,18 +40,38 @@
                         :column/back-reference :thing/widget
                         :column/read-only? true}]}})
 
+(def fields (db/back-reference-fields configs))
+
 (defn- by-id [& entities]
   (into {} (map (juxt :entity/id identity)) entities))
 
 (def collections
   {:things (by-id {:entity/id "t1", :thing/name "Foo", :thing/widgets ["w2" "w1"], :thing/widget "w1"}
                   {:entity/id "t2", :thing/name "Bar", :thing/widgets ["w1"], :thing/widget nil})
-   :widgets (by-id {:entity/id "w1", :widget/name "Gazonk"}
-                   {:entity/id "w2", :widget/name "Qux"}
-                   {:entity/id "w3", :widget/name "Quux"})})
+   :widgets (by-id {:entity/id "w1", :widget/name "Gazonk", :widget/things ["t1" "t2"], :widget/main-things ["t1"]}
+                   {:entity/id "w2", :widget/name "Qux", :widget/things ["t1"], :widget/main-things []}
+                   {:entity/id "w3", :widget/name "Quux", :widget/things [], :widget/main-things []})})
 
-(defn- read-json [content]
-  (json/read-value content))
+(defn- db-fixture [f]
+  (mount/start #'db/*collections)
+  (db/set-back-reference-fields! fields)
+  (try
+    (reset! db/*collections collections)
+    (f)
+    (finally
+      (db/set-back-reference-fields! [])
+      (mount/stop))))
+
+(use-fixtures :each db-fixture)
+
+(defn- save! [collection-key entity]
+  (db/transact! #(db/save! collection-key entity)))
+
+(defn- delete! [collection-key entity-id]
+  (db/transact! #(db/delete! collection-key entity-id)))
+
+(defn- widget-links [widget-id]
+  (select-keys (db/get-by-id :widgets widget-id) [:widget/things :widget/main-things]))
 
 (deftest back-reference-fields-test
   (is (= [{:collection-key :widgets
@@ -65,121 +84,191 @@
            :source-collection :things
            :source-field :thing/widgets
            :single? false}]
-         (persistence/back-reference-fields configs)))
+         fields)))
 
-  (testing "back references within a collection are not supported"
-    (is (thrown-with-msg? Exception #"Back references within a collection are not supported: :thing/children"
-                          (persistence/back-reference-fields
-                            {:things {:columns [{:column/entity-key :thing/parent
-                                                 :column/target-collection :things}
-                                                {:column/entity-key :thing/children
-                                                 :column/target-collection :things
-                                                 :column/back-reference :thing/parent}]}})))))
 
-(deftest entity->file-test
-  (testing "the back references are lists of IDs, sorted by ID"
+;;;; Sync
+
+(deftest save!-test
+  (testing "adding a reference adds the source to the end of the target's back references"
+    (save! :things (assoc (db/get-by-id :things "t2") :thing/widgets ["w1" "w2"]))
+    (is (= ["t1" "t2"] (:widget/things (db/get-by-id :widgets "w2")))))
+
+  (testing "removing a reference removes the source from the target's back references"
+    (save! :things (assoc (db/get-by-id :things "t1") :thing/widgets ["w1"]))
+    (is (= ["t2"] (:widget/things (db/get-by-id :widgets "w2")))))
+
+  (testing "replacing a single reference"
+    (save! :things (assoc (db/get-by-id :things "t1") :thing/widget "w3"))
+    (is (= [] (:widget/main-things (db/get-by-id :widgets "w1"))))
+    (is (= ["t1"] (:widget/main-things (db/get-by-id :widgets "w3")))))
+
+  (testing "a new entity's back references are empty"
+    (save! :widgets {:entity/id "w4", :widget/name "New"})
+    (is (= {:widget/things [], :widget/main-things []} (widget-links "w4"))))
+
+  (testing "a new entity which refers to others"
+    (save! :things {:entity/id "t3", :thing/widgets ["w4" "w1"], :thing/widget "w4"})
+    (is (= {:widget/things ["t3"], :widget/main-things ["t3"]} (widget-links "w4")))
+    (is (= ["t1" "t2" "t3"] (:widget/things (db/get-by-id :widgets "w1")))))
+
+  (testing "a reference to an entity which doesn't exist is kept, and changes nothing else"
+    (let [before @db/*collections]
+      (save! :things (assoc (db/get-by-id :things "t3") :thing/widgets ["w4" "w1" "w404"]))
+      (is (= ["w4" "w1" "w404"] (:thing/widgets (db/get-by-id :things "t3"))))
+      (is (= (:widgets before) (:widgets @db/*collections)))))
+
+  (testing "the back reference fields can't be changed by saving"
+    (is (thrown-with-msg? Exception #"Cannot change the back reference field :widget/things of :widgets w1"
+                          (save! :widgets (assoc (db/get-by-id :widgets "w1") :widget/things [])))))
+
+  (testing "saving without the back reference fields keeps them"
+    (save! :widgets {:entity/id "w1", :widget/name "Renamed"})
     (is (= {:entity/id "w1"
-            :widget/name "Gazonk"
-            :widget/things ["t1" "t2"]
-            :widget/main-things ["t1"]}
-           (read-json (persistence/entity->file configs collections :widgets (get-in collections [:widgets "w1"]))))))
-
-  (testing "an empty list if nothing refers to the entity"
-    (is (= {:entity/id "w3"
-            :widget/name "Quux"
-            :widget/things []
+            :widget/name "Renamed"
+            :widget/things ["t1" "t2" "t3"]
             :widget/main-things []}
-           (read-json (persistence/entity->file configs collections :widgets (get-in collections [:widgets "w3"]))))))
+           (db/get-by-id :widgets "w1")))))
 
-  (testing "the forward references are as they are, in the user's order"
-    (is (= ["w2" "w1"]
-           (:thing/widgets (read-json (persistence/entity->file configs collections :things (get-in collections [:things "t1"]))))))))
+(deftest delete!-test
+  (testing "deleting a source removes it from its targets' back references"
+    (delete! :things "t1")
+    (is (= {:widget/things ["t2"], :widget/main-things []} (widget-links "w1")))
+    (is (= {:widget/things [], :widget/main-things []} (widget-links "w2"))))
+
+  (testing "deleting a target removes it from the forward references which refer to it"
+    (save! :things (assoc (db/get-by-id :things "t2") :thing/widgets ["w2" "w1" "w3"], :thing/widget "w1"))
+    (delete! :widgets "w1")
+    (is (= ["w2" "w3"] (:thing/widgets (db/get-by-id :things "t2"))))
+    (is (nil? (:thing/widget (db/get-by-id :things "t2")))))
+
+  (testing "references to entities which don't exist are kept"
+    (save! :things {:entity/id "t3", :thing/widgets ["w404" "w2"], :thing/widget "w404"})
+    (delete! :widgets "w2")
+    (is (= {:entity/id "t3", :thing/widgets ["w404"], :thing/widget "w404"}
+           (db/get-by-id :things "t3"))))
+
+  (testing "deleting an entity which doesn't exist changes nothing"
+    (let [before @db/*collections]
+      (delete! :things "t404")
+      (is (identical? before @db/*collections))))
+
+  (testing "a transaction rolls back the references too"
+    (let [before @db/*collections]
+      (is (thrown? Exception
+                   (db/transact! (fn []
+                                   (db/delete! :widgets "w3")
+                                   (throw (Exception. "rollback"))))))
+      (is (identical? before @db/*collections)))))
+
+(deftest self-reference-test
+  (let [nodes-configs {:nodes {:columns [{:column/entity-key :node/parent
+                                          :column/target-collection :nodes
+                                          :column/multiple? false}
+                                         {:column/entity-key :node/children
+                                          :column/target-collection :nodes
+                                          :column/back-reference :node/parent
+                                          :column/read-only? true}]}}]
+    (db/set-back-reference-fields! (db/back-reference-fields nodes-configs))
+    (reset! db/*collections {})
+    (save! :nodes {:entity/id "n1"})
+    (save! :nodes {:entity/id "n2", :node/parent "n1"})
+    (save! :nodes (assoc (db/get-by-id :nodes "n1") :node/parent "n1"))
+    (is (= {"n1" {:entity/id "n1", :node/parent "n1", :node/children ["n2" "n1"]}
+            "n2" {:entity/id "n2", :node/parent "n1", :node/children []}}
+           (:nodes @db/*collections)))
+
+    (delete! :nodes "n1")
+    (is (= {"n2" {:entity/id "n2", :node/parent nil, :node/children []}}
+           (:nodes @db/*collections)))))
 
 
-;;;; file-changes, compared with rendering all files
+;;;; Random changes, compared with the forward references
 
-(defn- all-file-changes
-  "The brute-force way: render all files before and after."
+(defn- links-agree
+  "Returns the back references which don't agree with the forward references."
+  [collections]
+  (for [{:keys [collection-key field source-collection source-field]} fields
+        [target-id target] (get collections collection-key)
+        :let [expected (->> (vals (get collections source-collection))
+                            (filter #(some #{target-id} (db/->ids (get % source-field))))
+                            (map :entity/id)
+                            (set))
+              actual (get target field)]
+        :when (not (and (= expected (set actual))
+                        (= (count actual) (count (distinct actual)))))]
+    {:target [collection-key target-id field], :expected expected, :actual actual}))
+
+(defn- no-new-dangling-references
+  "Returns the forward references to entities which don't exist, other than
+   w404 which never existed. Deleting an entity removes the references to it."
+  [collections]
+  (for [{:keys [collection-key source-collection source-field]} fields
+        [source-id source] (get collections source-collection)
+        target-id (db/->ids (get source source-field))
+        :when (and (not= "w404" target-id)
+                   (not (contains? (get collections collection-key) target-id)))]
+    {:source [source-collection source-id source-field], :target-id target-id}))
+
+(defn- order-kept
+  "Returns the back references whose old links changed their order, or whose
+   new links were not added to the end."
   [before after]
-  (let [old-files (persistence/collections->files configs before)
-        new-files (persistence/collections->files configs after)]
-    (->> (into (set (keys old-files)) (keys new-files))
-         (keep (fn [path]
-                 (when (not= (get old-files path) (get new-files path))
-                   [path (get new-files path)])))
-         (into {}))))
+  (for [{:keys [collection-key field]} fields
+        [target-id target] (get after collection-key)
+        :let [old-ids (get-in before [collection-key target-id field] [])
+              new-ids (get target field)
+              expected (concat (filter (set new-ids) old-ids)
+                               (remove (set old-ids) new-ids))]
+        :when (not= expected new-ids)]
+    {:target [collection-key target-id field], :old old-ids, :new new-ids}))
 
-(defn- random-change [^Random random collections]
-  (let [pick (fn [coll]
+(defn- random-change! [^Random random]
+  (let [collections @db/*collections
+        pick (fn [coll]
                (when (seq coll)
                  (nth (vec coll) (.nextInt random (count coll)))))
         widget-ids (concat (keys (:widgets collections)) ["w404"])
+        some-widgets #(vec (distinct (repeatedly (.nextInt random 4) (fn [] (pick widget-ids)))))
         new-id (str (.nextInt random 1000000))]
     (case (.nextInt random 6)
-      0 (assoc-in collections [:things new-id] {:entity/id new-id
-                                                :thing/widgets (vec (distinct (repeatedly (.nextInt random 3) #(pick widget-ids))))
-                                                :thing/widget (pick widget-ids)})
-      1 (assoc-in collections [:widgets new-id] {:entity/id new-id, :widget/name new-id})
-      2 (if-some [id (pick (keys (:things collections)))]
-          (update collections :things dissoc id)
-          collections)
-      3 (if-some [id (pick (keys (:widgets collections)))]
-          (update collections :widgets dissoc id)
-          collections)
-      4 (if-some [id (pick (keys (:things collections)))]
-          (assoc-in collections [:things id :thing/widgets] (vec (distinct (repeatedly (.nextInt random 4) #(pick widget-ids)))))
-          collections)
-      5 (if-some [id (pick (keys (:things collections)))]
-          (assoc-in collections [:things id :thing/widget] (pick (cons nil widget-ids)))
-          collections))))
+      0 (save! :things {:entity/id new-id, :thing/widgets (some-widgets), :thing/widget (pick widget-ids)})
+      1 (save! :widgets {:entity/id new-id, :widget/name new-id})
+      2 (some->> (pick (keys (:things collections))) (delete! :things))
+      3 (some->> (pick (keys (:widgets collections))) (delete! :widgets))
+      4 (when-some [id (pick (keys (:things collections)))]
+          (save! :things (assoc (db/get-by-id :things id) :thing/widgets (some-widgets))))
+      5 (when-some [id (pick (keys (:things collections)))]
+          (save! :things (assoc (db/get-by-id :things id) :thing/widget (pick (cons nil widget-ids))))))))
 
-(deftest file-changes-test
-  (testing "adding a reference changes the target's file"
-    (let [after (assoc-in collections [:things "t2" :thing/widgets] ["w1" "w3"])]
-      (is (= #{"things/t2.json" "widgets/w3.json"}
-             (set (keys (persistence/file-changes configs collections after)))))))
-
-  (testing "removing a reference changes the old target's file"
-    (let [after (assoc-in collections [:things "t1" :thing/widget] nil)]
-      (is (= #{"things/t1.json" "widgets/w1.json"}
-             (set (keys (persistence/file-changes configs collections after)))))))
-
-  (testing "deleting an entity changes the files of its targets"
-    (let [after (update collections :things dissoc "t1")]
-      (is (= {"things/t1.json" nil
-              "widgets/w1.json" (persistence/entity->file configs after :widgets (get-in after [:widgets "w1"]))
-              "widgets/w2.json" (persistence/entity->file configs after :widgets (get-in after [:widgets "w2"]))}
-             (persistence/file-changes configs collections after)))))
-
-  (testing "random changes give the same result as rendering all files"
-    (let [random (Random. 42)]
-      (loop [before collections
-             n 0]
-        (when (< n 500)
-          (let [after (random-change random before)
-                expected (all-file-changes before after)
-                actual (persistence/file-changes configs before after)]
-            (if (= expected actual)
-              (recur after (inc n))
-              (is (= expected actual) (str "change " n)))))))))
+(deftest random-changes-test
+  (is true) ; avoid kaocha warning about forgetting an (is ...)
+  (let [random (Random. 42)]
+    (loop [n 0]
+      (when (< n 500)
+        (let [before @db/*collections
+              _ (random-change! random)
+              after @db/*collections
+              problems (concat (links-agree after)
+                               (no-new-dangling-references after)
+                               (order-kept before after))]
+          (if (empty? problems)
+            (recur (inc n))
+            (is (empty? problems) (str "change " n))))))))
 
 
 ;;;; reconcile
 
-(defn- files->file-collections [files]
-  (persistence/files->collections (keys configs) files))
+(defn- files [collections]
+  (persistence/collections->files collections))
 
 (defn- reconcile-files [files]
-  (persistence/reconcile configs (files->file-collections files)))
-
-(defn- file [entity]
-  (json/write-value-as-pretty-string entity))
-
-(def consistent-files
-  (persistence/collections->files configs collections))
+  (persistence/reconcile configs (persistence/files->collections (keys configs) files)))
 
 (defn- with-file [files collection-key entity]
-  (assoc files (persistence/entity-path collection-key (:entity/id entity)) (file entity)))
+  (assoc files (persistence/entity-path collection-key (:entity/id entity)) (persistence/entity->file entity)))
+
+(def consistent-files (files collections))
 
 (deftest reconcile-test
   (testing "consistent files: no fixes"
@@ -202,34 +291,39 @@
                :source [:things "t1"], :source-field :thing/widgets}]
              (:fixes result)))))
 
-  (testing "a forward reference without a back reference: the memory is already correct"
-    (let [result (reconcile-files (with-file consistent-files :widgets {:entity/id "w2"
-                                                                        :widget/name "Qux"
-                                                                        :widget/things []
-                                                                        :widget/main-things []}))]
-      (is (= collections (:collections result)))
+  (testing "a forward reference without a back reference: adds the back reference to the end"
+    (let [result (reconcile-files (with-file consistent-files :widgets {:entity/id "w1"
+                                                                        :widget/name "Gazonk"
+                                                                        :widget/things ["t2"]
+                                                                        :widget/main-things ["t1"]}))]
+      (is (= collections (assoc-in (:collections result) [:widgets "w1" :widget/things] ["t1" "t2"])))
+      (is (= ["t2" "t1"] (get-in result [:collections :widgets "w1" :widget/things])))
       (is (= [{:fix :added-back-reference
-               :entity [:widgets "w2"], :field :widget/things
+               :entity [:widgets "w1"], :field :widget/things
                :source [:things "t1"], :source-field :thing/widgets}]
              (:fixes result)))))
 
-  (testing "a back reference to an entity which doesn't exist: removed"
-    (let [result (reconcile-files (with-file consistent-files :widgets {:entity/id "w3"
-                                                                        :widget/name "Quux"
-                                                                        :widget/things ["t404"]
-                                                                        :widget/main-things []}))]
-      (is (= collections (:collections result)))
-      (is (= [{:fix :removed-missing-reference
-               :entity [:widgets "w3"], :field :widget/things
-               :source [:things "t404"], :source-field :thing/widgets}]
-             (:fixes result)))))
+  (testing "references to entities which don't exist are kept"
+    (let [files (-> consistent-files
+                    (with-file :widgets {:entity/id "w3"
+                                         :widget/name "Quux"
+                                         :widget/things ["t404"]
+                                         :widget/main-things []})
+                    (with-file :things {:entity/id "t2"
+                                        :thing/name "Bar"
+                                        :thing/widgets ["w1" "w404"]
+                                        :thing/widget nil}))
+          result (reconcile-files files)]
+      (is (= ["t404"] (get-in result [:collections :widgets "w3" :widget/things])))
+      (is (= ["w1" "w404"] (get-in result [:collections :things "t2" :thing/widgets])))
+      (is (= [] (:fixes result)))))
 
   (testing "a back reference which conflicts with a single reference: the forward reference wins"
     (let [result (reconcile-files (with-file consistent-files :widgets {:entity/id "w2"
                                                                         :widget/name "Qux"
                                                                         :widget/things ["t1"]
                                                                         :widget/main-things ["t1"]}))]
-      (is (= "w1" (get-in result [:collections :things "t1" :thing/widget])))
+      (is (= collections (:collections result)))
       (is (= [{:fix :conflict
                :entity [:widgets "w2"], :field :widget/main-things
                :source [:things "t1"], :source-field :thing/widget
@@ -237,12 +331,10 @@
              (:fixes result)))))
 
   (testing "a new back reference column: the files don't have its field yet"
-    (let [old-files (->> collections
-                         (mapcat (fn [[collection-key entities]]
-                                   (for [entity (vals entities)]
-                                     [(persistence/entity-path collection-key (:entity/id entity)) (file entity)])))
-                         (into {}))
-          result (reconcile-files old-files)]
+    (let [result (reconcile-files (-> consistent-files
+                                      (with-file :widgets {:entity/id "w1", :widget/name "Gazonk"})
+                                      (with-file :widgets {:entity/id "w2", :widget/name "Qux"})
+                                      (with-file :widgets {:entity/id "w3", :widget/name "Quux"})))]
       (is (= collections (:collections result)))
       (is (= #{:added-back-reference} (set (map :fix (:fixes result)))))
       (is (= 4 (count (:fixes result))))))
@@ -253,7 +345,10 @@
                                                        :widget/things ["t1" "t404"]
                                                        :widget/main-things ["t1"]})
           result (reconcile-files broken)]
-      (is (= [] (:fixes (reconcile-files (persistence/collections->files configs (:collections result)))))))))
+      (is (seq (:fixes result)))
+      (is (= {:collections (:collections result)
+              :fixes []}
+             (reconcile-files (files (:collections result))))))))
 
 (deftest recovery-message-test
   (let [message (fn [fixes changes]
@@ -266,19 +361,15 @@
              (message [fix] {"things/t1.json" "", "widgets/w3.json" ""}))))
 
     (testing "each kind of fix"
-      (is (= (str "Data recovery: 4 fixes in 3 files\n"
+      (is (= (str "Data recovery: 3 fixes in 3 files\n"
                   "\n"
                   "Thing \"Foo\": Widgets added \"Quux\" (it was in Widget \"Quux\": Things)\n"
                   "Widget \"Qux\": Things added \"Bar\" (it was in Thing \"Bar\": Widgets)\n"
-                  "Widget \"Quux\": Things removed \"t404\", which doesn't exist\n"
                   "Widget \"Qux\": Main Things removed \"Foo\" (its Main Widget is \"Gazonk\")")
              (message [fix
                        {:fix :added-back-reference
                         :entity [:widgets "w2"], :field :widget/things
                         :source [:things "t2"], :source-field :thing/widgets}
-                       {:fix :removed-missing-reference
-                        :entity [:widgets "w3"], :field :widget/things
-                        :source [:things "t404"], :source-field :thing/widgets}
                        {:fix :conflict
                         :entity [:widgets "w2"], :field :widget/main-things
                         :source [:things "t1"], :source-field :thing/widget
@@ -300,30 +391,27 @@
   (mapv :message (repository/log repo {})))
 
 (deftest load-database!-test
-  (mount/start #'db/*collections)
-  (try
-    (let [repo (fake/fake-repository)
-          options {:configs configs
-                   :ignored-paths []
-                   :import #(throw (AssertionError. "should not import"))}]
-      ;; The widgets' files don't have the fields of new back reference columns
-      (repository/commit! repo {:changes (-> consistent-files
-                                             (with-file :widgets {:entity/id "w1", :widget/name "Gazonk"})
-                                             (with-file :widgets {:entity/id "w2", :widget/name "Qux"}))
-                                :message "Commit"
-                                :author persistence/app-author})
+  (reset! db/*collections {})
+  (let [repo (fake/fake-repository)
+        options {:configs configs
+                 :ignored-paths []
+                 :import #(throw (AssertionError. "should not import"))}]
+    ;; The widgets' files don't have the fields of new back reference columns
+    (repository/commit! repo {:changes (-> consistent-files
+                                           (with-file :widgets {:entity/id "w1", :widget/name "Gazonk"})
+                                           (with-file :widgets {:entity/id "w2", :widget/name "Qux"}))
+                              :message "Commit"
+                              :author persistence/app-author})
 
-      (testing "the files are fixed in one commit"
-        (persistence/load-database! repo options)
-        (is (= collections @db/*collections))
-        (is (= consistent-files (repository/read-files repo)))
-        (is (= ["Data recovery: 4 fixes in 2 files" "Commit"]
-               (map #(first (str/split-lines %)) (commits repo)))))
+    (testing "the files are fixed in one commit"
+      (persistence/load-database! repo options)
+      (is (= collections @db/*collections))
+      (is (= consistent-files (repository/read-files repo)))
+      (is (= ["Data recovery: 4 fixes in 2 files" "Commit"]
+             (map #(first (str/split-lines %)) (commits repo)))))
 
-      (testing "the next start doesn't commit"
-        (reset! db/*collections {})
-        (persistence/load-database! repo options)
-        (is (= collections @db/*collections))
-        (is (= 2 (count (commits repo))))))
-    (finally
-      (mount/stop))))
+    (testing "the next start doesn't commit"
+      (reset! db/*collections {})
+      (persistence/load-database! repo options)
+      (is (= collections @db/*collections))
+      (is (= 2 (count (commits repo)))))))

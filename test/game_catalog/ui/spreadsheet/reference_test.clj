@@ -61,9 +61,9 @@
              (links doc))))
     (is (= "Bar, Foo" (html/visualize-html (str (.body (render-viewer {:value ["w2" "w1"]})))))))
 
-  (testing "renders back references in the target collection's order, because they have no order of their own"
+  (testing "renders back references in the order in which they were linked"
     (let [back-reference-column (assoc column :column/back-reference :widget/things)]
-      (is (= "Bar, Foo, Gazonk" (html/visualize-html (str (.body (render-viewer {:column back-reference-column
+      (is (= "Gazonk, Foo, Bar" (html/visualize-html (str (.body (render-viewer {:column back-reference-column
                                                                                  :value ["w3" "w1" "w2"]}))))))))
 
   (testing "renders a single ID"
@@ -91,34 +91,6 @@
     (let [doc (render-viewer {:value ["w1" "w2"], :mode :pick})]
       (is (= "Foo, Bar" (html/visualize-html (str (.body doc)))))
       (is (empty? (links doc))))))
-
-(deftest value-test
-  (testing "forward references are read from the entity"
-    (is (= ["w1"] (reference/value {:column column
-                                    :entity {:thing/widgets ["w1"]}}))))
-
-  (testing "back references are computed from the target collection,"
-    (db/init-collection! :things [{:entity/id "t1", :thing/widgets ["w1" "w2"], :thing/widget "w1"}
-                                  {:entity/id "t2", :thing/widgets ["w2"], :thing/widget "w2"}
-                                  {:entity/id "t3"}])
-    (let [back-reference-column (assoc reference/column-defaults
-                                  :column/entity-key :widget/things
-                                  :column/target-collection :things
-                                  :column/read-only? true)
-          back-references (fn [back-reference widget-id]
-                            (->> (reference/value {:column (assoc back-reference-column
-                                                             :column/back-reference back-reference)
-                                                   :entity {:entity/id widget-id}})
-                                 sort))]
-      (testing "from multiple references"
-        (is (= ["t1"] (back-references :thing/widgets "w1")))
-        (is (= ["t1" "t2"] (back-references :thing/widgets "w2")))
-        (is (= [] (back-references :thing/widgets "w3"))))
-
-      (testing "from single references"
-        (is (= ["t1"] (back-references :thing/widget "w1")))
-        (is (= ["t2"] (back-references :thing/widget "w2")))
-        (is (= [] (back-references :thing/widget "w3")))))))
 
 (defn- render-editor ^Document [ctx]
   (html/parse-fragment

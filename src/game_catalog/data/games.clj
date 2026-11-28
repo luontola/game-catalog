@@ -62,10 +62,10 @@
    "Remake" :game/remake
    "Series" :game/series
    "Tags" :game/tags
-   "Purchases" nil ; back reference
+   "Purchases" :game/purchases
    "Status" :game/status
    "Content" :game/content
-   "DLCs" nil}) ; back reference
+   "DLCs" :game/dlcs})
 
 (defn read-games [database]
   (baserow/read-table database "Games" baserow-field-keys))

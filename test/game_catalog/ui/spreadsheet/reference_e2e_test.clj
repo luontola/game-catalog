@@ -26,7 +26,13 @@
                             :column/name "Ref"
                             :column/entity-key :thing/ref
                             :column/target-collection :things
-                            :column/multiple? false)]}]
+                            :column/multiple? false)
+                          (assoc reference/column-defaults
+                            :column/name "Referred By"
+                            :column/entity-key :thing/referred-by
+                            :column/target-collection :things
+                            :column/back-reference :thing/refs
+                            :column/read-only? true)]}]
     (assoc config :target-configs {:things config})))
 
 (defn things-page-handler [_request]
@@ -42,21 +48,27 @@
 (use-fixtures :once (partial browser/fixture test-routes))
 
 (use-fixtures :each (fn [f]
+                      (db/set-back-reference-fields! (db/back-reference-fields {:things things-config}))
                       (db/init-collection! :things [{:entity/id "1"
                                                      :thing/name "Alfa"
                                                      :thing/refs ["2" "3"]
-                                                     :thing/ref "2"}
+                                                     :thing/ref "2"
+                                                     :thing/referred-by []}
                                                     {:entity/id "2"
-                                                     :thing/name "Bravo"}
+                                                     :thing/name "Bravo"
+                                                     :thing/referred-by ["1"]}
                                                     {:entity/id "3"
-                                                     :thing/name "Charlie"}
+                                                     :thing/name "Charlie"
+                                                     :thing/referred-by ["1"]}
                                                     {:entity/id "4"
-                                                     :thing/name "Delta"}])
+                                                     :thing/name "Delta"
+                                                     :thing/referred-by []}])
                       (browser/navigate! "/things")
                       (try
                         (f)
                         (finally
-                          (.unrouteAll browser/*page*)))))
+                          (.unrouteAll browser/*page*)
+                          (db/set-back-reference-fields! [])))))
 
 (defn- press! [key]
   (.press ^Keyboard (.keyboard browser/*page*) key))
@@ -364,7 +376,7 @@
     (testing "Enter on the add button opens the picker, which lists the entities which are not yet referred"
       (press! "Enter")
       (wait-for-picker-open)
-      (is (= "Name Refs Ref Alfa Bravo, Charlie Bravo Delta" (picker-results))
+      (is (= "Name Refs Ref Referred By Alfa Bravo, Charlie Bravo Delta" (picker-results))
           "the picker comes with the results")
       (is (= [opened-picker] (post-requests)))
       (is (browser/has-focus? search) (browser/focused-element))
@@ -389,14 +401,14 @@
 
     (testing "typing filters the results"
       (.type (.keyboard browser/*page*) "del")
-      (is (= "Name Refs Ref Delta Create del" (wait-for-picker-results "Name Refs Ref Delta Create del")))
+      (is (= "Name Refs Ref Referred By Delta Create del" (wait-for-picker-results "Name Refs Ref Referred By Delta Create del")))
       (is (= "Delta" (highlighted-result))))
 
     (testing "no matches"
       (.type (.keyboard browser/*page*) "x")
       (is (= "No matches Create delx" (wait-for-picker-results "No matches Create delx")))
       (press! "Backspace")
-      (is (= "Name Refs Ref Delta Create del" (wait-for-picker-results "Name Refs Ref Delta Create del"))))
+      (is (= "Name Refs Ref Referred By Delta Create del" (wait-for-picker-results "Name Refs Ref Referred By Delta Create del"))))
 
     (testing "Enter adds the highlighted entity, closes the picker, and saves the row"
       (press! "Enter")
@@ -407,8 +419,8 @@
 
     (testing "Escape closes the picker, but does not exit edit mode"
       (press! "Enter")
-      (is (= "Name Refs Ref Alfa Bravo, Charlie, Delta Bravo"
-             (wait-for-picker-results "Name Refs Ref Alfa Bravo, Charlie, Delta Bravo")))
+      (is (= "Name Refs Ref Referred By Alfa Bravo, Charlie, Delta Bravo"
+             (wait-for-picker-results "Name Refs Ref Referred By Alfa Bravo, Charlie, Delta Bravo")))
       (press! "Escape")
       (wait-for-picker-closed)
       (is (has-focus-soon? (button refs-cell "Add")) (browser/focused-element))
@@ -418,7 +430,7 @@
 
     (testing "clicking outside the picker closes it, but does not exit edit mode"
       (.click (button refs-cell "Add"))
-      (wait-for-picker-results "Name Refs Ref Alfa Bravo, Charlie, Delta Bravo")
+      (wait-for-picker-results "Name Refs Ref Referred By Alfa Bravo, Charlie, Delta Bravo")
       (.click (.mouse browser/*page*) 1 1)
       (wait-for-picker-closed)
       (is (has-focus-soon? (button refs-cell "Add")) (browser/focused-element))
@@ -426,7 +438,7 @@
 
     (testing "the close button closes the picker, but does not exit edit mode"
       (.click (button refs-cell "Add"))
-      (wait-for-picker-results "Name Refs Ref Alfa Bravo, Charlie, Delta Bravo")
+      (wait-for-picker-results "Name Refs Ref Referred By Alfa Bravo, Charlie, Delta Bravo")
       (is (= "Search Refs" (.getAttribute search "placeholder")))
       (.click (browser/locator ".reference-picker[open] .reference-picker-close"))
       (wait-for-picker-closed)
@@ -435,8 +447,8 @@
 
     (testing "clicking a result in a single-value column replaces the value, and saves the row"
       (.click (button ref-cell "Replace"))
-      (is (= "Name Refs Ref Alfa Bravo, Charlie, Delta Bravo Charlie Delta"
-             (wait-for-picker-results "Name Refs Ref Alfa Bravo, Charlie, Delta Bravo Charlie Delta")))
+      (is (= "Name Refs Ref Referred By Alfa Bravo, Charlie, Delta Bravo Charlie Alfa Delta Alfa"
+             (wait-for-picker-results "Name Refs Ref Referred By Alfa Bravo, Charlie, Delta Bravo Charlie Alfa Delta Alfa")))
       (.click (browser/locator ".reference-picker[open] tr:has(td:text-is('Charlie'))"))
       (wait-for-picker-closed)
       (is (= ["Charlie×"] (vec (.allTextContents (.locator ref-cell "[reference-item]")))))
@@ -467,13 +479,13 @@
 
     (testing "the create option is not shown without a query"
       (press! "Enter")
-      (is (= "Name Refs Ref Alfa Bravo, Charlie Bravo Delta"
-             (wait-for-picker-results "Name Refs Ref Alfa Bravo, Charlie Bravo Delta"))))
+      (is (= "Name Refs Ref Referred By Alfa Bravo, Charlie Bravo Delta"
+             (wait-for-picker-results "Name Refs Ref Referred By Alfa Bravo, Charlie Bravo Delta"))))
 
     (testing "the create option is shown after the matches"
       (.type (.keyboard browser/*page*) "Del")
-      (is (= "Name Refs Ref Delta Create Del"
-             (wait-for-picker-results "Name Refs Ref Delta Create Del")))
+      (is (= "Name Refs Ref Referred By Delta Create Del"
+             (wait-for-picker-results "Name Refs Ref Referred By Delta Create Del")))
       (is (= "Delta" (highlighted-result)))
       (press! "ArrowDown")
       (is (= "Create Del" (.textContent (browser/locator ".reference-picker[open] .highlighted")))))
@@ -489,7 +501,7 @@
       (wait-for-picker-closed)
       (.waitFor (.locator refs-cell "[reference-item]:has-text('Delta Doe')"))
       (is (= ["Bravo×" "Charlie×" "Delta Doe×"] (vec (.allTextContents (.locator refs-cell "[reference-item]")))))
-      (is (= {:entity/id "5", :thing/name "Delta Doe"} (db/get-by-id :things "5")))
+      (is (= {:entity/id "5", :thing/name "Delta Doe", :thing/referred-by ["1"]} (db/get-by-id :things "5")))
       (is (has-focus-soon? (button refs-cell "Add")) (browser/focused-element))
       (is (= {:thing/refs ["2" "3" "5"]} (wait-for-saved {:thing/refs ["2" "3" "5"]}))
           "saves the reference to the created entity"))
@@ -697,7 +709,7 @@
       (wait-for-picker-open)
       (is (= [saved-reference opened-picker] (post-requests))
           "the server's responses come in the same order as the user's actions")
-      (is (= "Name Refs Ref Alfa Bravo Bravo Charlie Delta" (picker-results))
+      (is (= "Name Refs Ref Referred By Alfa Bravo Bravo Charlie Delta" (picker-results))
           "the results have the removed reference")
       (is (= ["Bravo×"] (pill-texts refs-cell)))
       (is (= ["2"] (:thing/refs (db/get-by-id :things "1")))

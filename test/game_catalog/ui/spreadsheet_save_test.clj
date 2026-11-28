@@ -2,6 +2,7 @@
   (:require [clojure.test :refer :all]
             [game-catalog.data.db :as db]
             [game-catalog.testing.html :as html]
+            [game-catalog.testing.util :refer [with-back-references]]
             [game-catalog.ui.spreadsheet :as spreadsheet]
             [game-catalog.ui.spreadsheet.multiselect :as multiselect]
             [game-catalog.ui.spreadsheet.numeric :as numeric]
@@ -42,16 +43,26 @@
 
 (defn reset-collections-fixture [f]
   (mount/start #'db/*collections)
+  (db/set-back-reference-fields! (db/back-reference-fields {:things things-config}))
   (try
     (f)
     (finally
+      (db/set-back-reference-fields! [])
       (mount/stop))))
 
 (use-fixtures :each reset-collections-fixture)
 
+(defn- init-things!
+  "Saves the things to the database, with the back references."
+  [entities]
+  (db/init-collection! :things (->> {:things (into {} (map (juxt :entity/id identity)) entities)}
+                                    (with-back-references (db/back-reference-fields {:things things-config}))
+                                    :things
+                                    vals)))
+
 (deftest create-row-handler-test
-  (db/init-collection! :things [{:entity/id "1"
-                                 :thing/texty "Old"}])
+  (init-things! [{:entity/id "1"
+                  :thing/texty "Old"}])
   (let [config (update things-config :columns #(into [{:column/name "ID"
                                                        :column/entity-key :entity/id
                                                        :column/read-only? true}]
@@ -71,7 +82,8 @@
               :thing/numbery nil
               :thing/selecty ""
               :thing/multiy []
-              :thing/refy []}
+              :thing/refy []
+              :thing/back-refy []}
              (db/get-by-id :things "2"))))
 
     (testing "returns the new row in edit mode"
@@ -92,12 +104,12 @@
                 ((spreadsheet/save-and-continue-handler things-config)
                  {:path-params {:entity-id entity-id}
                   :params params}))]
-    (db/init-collection! :things [{:entity/id "1"
-                                   :thing/texty "Old"
-                                   :thing/numbery 100
-                                   :thing/selecty "Bad"
-                                   :thing/multiy ["Foo"]
-                                   :thing/refy ["1"]}])
+    (init-things! [{:entity/id "1"
+                    :thing/texty "Old"
+                    :thing/numbery 100
+                    :thing/selecty "Bad"
+                    :thing/multiy ["Foo"]
+                    :thing/refy ["1"]}])
 
     (testing "parses form params using each column component"
       (let [response (save! "1" {"thing/texty" "New"
@@ -105,14 +117,15 @@
                                  "thing/selecty" "Good"
                                  "thing/multiy" ["Foo" "Bar"]
                                  "thing/refy" ["" "1" "2"]
-                                 ;; back references are computed on read, so they are never saved
-                                 "thing/back-refy" ["" "1"]})]
+                                 ;; back references are read-only columns, so the form can't change them
+                                 "thing/back-refy" ["" "2"]})]
         (is (= {:entity/id "1"
                 :thing/texty "New"
                 :thing/numbery 200
                 :thing/selecty "Good"
                 :thing/multiy ["Foo" "Bar"]
-                :thing/refy ["1" "2"]}
+                :thing/refy ["1" "2"]
+                :thing/back-refy ["1"]}
                (db/get-by-id :things "1")))
         (is (= 204 (:status response))
             "returns no content, so that the row which the user is editing does not change")))
@@ -124,7 +137,8 @@
               :thing/numbery 200
               :thing/selecty "Good"
               :thing/multiy ["Foo" "Bar"]
-              :thing/refy ["1" "2"]}
+              :thing/refy ["1" "2"]
+              :thing/back-refy ["1"]}
              (db/get-by-id :things "1"))))
 
     (testing "lists keep the order in which the user added the values, though the browser sends them in another order"
@@ -160,16 +174,17 @@
                 ((spreadsheet/save-row-handler things-config)
                  {:path-params {:entity-id entity-id}
                   :params params}))]
-    (db/init-collection! :things [{:entity/id "1"
-                                   :thing/texty "Old"
-                                   :thing/numbery 100}])
+    (init-things! [{:entity/id "1"
+                    :thing/texty "Old"
+                    :thing/numbery 100}])
 
     (testing "saves the form params, and returns the saved row in view mode"
       (let [response (save! "1" {"thing/texty" "New"})
             row (.selectFirst (html/parse-table-fragment (:body response)) "tr")]
         (is (= {:entity/id "1"
                 :thing/texty "New"
-                :thing/numbery 100}
+                :thing/numbery 100
+                :thing/back-refy []}
                (db/get-by-id :things "1")))
         (is (.hasClass row "viewing"))
         (is (= "New 100" (html/visualize-html (str row))))))
@@ -195,11 +210,13 @@
         delete! (fn [entity-id]
                   ((spreadsheet/delete-row-handler config)
                    {:path-params {:entity-id entity-id}}))]
-    (db/init-collection! :things [{:entity/id "1"
-                                   :thing/texty "Foo"
-                                   :thing/refy ["2"]}
-                                  {:entity/id "2"
-                                   :thing/texty "Bar"}])
+    (init-things! [{:entity/id "1"
+                    :thing/texty "Foo"
+                    :thing/refy ["2"]
+                    :thing/back-refy []}
+                   {:entity/id "2"
+                    :thing/texty "Bar"
+                    :thing/back-refy ["1"]}])
 
     (testing "rows which other rows refer to cannot be deleted"
       (let [response (delete! "2")]
@@ -225,9 +242,9 @@
                  ((spreadsheet/reference-search-handler config)
                   {:path-params {:entity-id entity-id}
                    :params params}))]
-    (db/init-collection! :things [{:entity/id "1", :thing/texty "Foo", :thing/refy ["2"]}
-                                  {:entity/id "2", :thing/texty "Bar"}
-                                  {:entity/id "3", :thing/texty "Gazonk"}])
+    (init-things! [{:entity/id "1", :thing/texty "Foo", :thing/refy ["2"]}
+                   {:entity/id "2", :thing/texty "Bar"}
+                   {:entity/id "3", :thing/texty "Gazonk"}])
 
     (testing "returns the options which the request's form doesn't refer to, and they save the row when picked"
       (let [doc (html/parse-fragment (:body (search "1" {:column "thing/refy", :q "", "thing/refy" ["" "3"]})))]
@@ -270,12 +287,12 @@
                   {:entity/id "3", :thing/texty "Gazonk"}]]
 
     (testing "without a target:"
-      (db/init-collection! :things entities)
+      (init-things! entities)
       (let [response (save! (config creatable-config) "1" {:column "thing/refy"
                                                            "thing/texty" "Foo 2"
                                                            "thing/refy" ["" "3"]})]
         (testing "saves the row"
-          (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["3"], :thing/single-refy "2"}
+          (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["3"], :thing/single-refy "2", :thing/back-refy []}
                  (db/get-by-id :things "1"))))
 
         (testing "returns the editor's content without the picker"
@@ -286,13 +303,13 @@
           (is (empty? (focused response))))))
 
     (testing "picking an existing target:"
-      (db/init-collection! :things entities)
+      (init-things! entities)
       (let [response (save! (config creatable-config) "1" {:column "thing/refy"
                                                            :target "3"
                                                            "thing/texty" "Foo 2"
                                                            "thing/refy" ["" "2"]})]
         (testing "saves the row and the new reference"
-          (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["2" "3"], :thing/single-refy "2"}
+          (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["2" "3"], :thing/single-refy "2", :thing/back-refy []}
                  (db/get-by-id :things "1"))))
 
         (testing "returns the editor's content with the new reference"
@@ -302,7 +319,7 @@
           (is (= ["Add"] (focused response))))))
 
     (testing "picking to a single-value column replaces the reference"
-      (db/init-collection! :things entities)
+      (init-things! entities)
       (let [response (save! (config creatable-config) "1" {:column "thing/single-refy"
                                                            :target "3"
                                                            "thing/single-refy" ["" "2"]})]
@@ -310,20 +327,20 @@
         (is (= ["Gazonk ×"] (pills response)))))
 
     (testing "the form's references are used, instead of the saved references, because they are what the user sees"
-      (db/init-collection! :things entities)
+      (init-things! entities)
       (save! (config creatable-config) "1" {:column "thing/refy"
                                             :target "3"
                                             "thing/refy" ""})
       (is (= ["3"] (:thing/refy (db/get-by-id :things "1")))))
 
     (testing "removing a reference:"
-      (db/init-collection! :things (assoc-in entities [0 :thing/refy] ["2" "3"]))
+      (init-things! (assoc-in entities [0 :thing/refy] ["2" "3"]))
       (let [response (save! (config creatable-config) "1" {:column "thing/refy"
                                                            :remove "2"
                                                            "thing/texty" "Foo 2"
                                                            "thing/refy" ["" "2" "3"]})]
         (testing "saves the row without the reference"
-          (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["3"], :thing/single-refy "2"}
+          (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["3"], :thing/single-refy "2", :thing/back-refy []}
                  (db/get-by-id :things "1")))
           (is (= ["Gazonk ×"] (pills response))))
 
@@ -338,12 +355,12 @@
         (is (= [] (:thing/refy (db/get-by-id :things "1"))))))
 
     (testing "creating a target:"
-      (db/init-collection! :things entities)
+      (init-things! entities)
       (let [response (save! (config creatable-config) "1" {:column "thing/refy"
                                                            :create " Qux "
                                                            "thing/refy" ["" "2"]})]
         (testing "creates the target entity with the label"
-          (is (= {:entity/id "4", :thing/texty "Qux"}
+          (is (= {:entity/id "4", :thing/texty "Qux", :thing/back-refy ["1"]}
                  (db/get-by-id :things "4"))))
 
         (testing "saves the reference to it"
@@ -351,7 +368,7 @@
           (is (= ["Bar ×" "Qux ×"] (pills response))))))
 
     (testing "errors:"
-      (db/init-collection! :things entities)
+      (init-things! entities)
       (let [collections-before @db/*collections
             error (fn [config entity-id params]
                     (select-keys (save! config entity-id (assoc params "thing/texty" "Changed"))
@@ -387,16 +404,16 @@
                        ((spreadsheet/reference-picker-handler config)
                         {:path-params {:entity-id entity-id}
                          :params params}))]
-    (db/init-collection! :things [{:entity/id "1", :thing/texty "Foo", :thing/refy ["2"]}
-                                  {:entity/id "2", :thing/texty "Bar"}
-                                  {:entity/id "3", :thing/texty "Gazonk"}])
+    (init-things! [{:entity/id "1", :thing/texty "Foo", :thing/refy ["2"]}
+                   {:entity/id "2", :thing/texty "Bar"}
+                   {:entity/id "3", :thing/texty "Gazonk"}])
 
     (testing "saves the row, and returns the editor's content with the picker open"
       (let [response (open-picker! "1" {:column "thing/refy"
                                         "thing/texty" "Foo 2"
                                         "thing/refy" ["" "2" "3"]})
             doc (html/parse-fragment (:body response))]
-        (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["2" "3"]}
+        (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["2" "3"], :thing/back-refy []}
                (db/get-by-id :things "1")))
         (is (= ["Bar ×" "Gazonk ×"]
                (map #(.text ^Element %) (.select doc "[reference-item]"))))
@@ -457,10 +474,10 @@
       (is (= entity (select-keys (spreadsheet/normalize-entity things-config entity) (keys entity))))))
 
   (testing "saving the entity without changes doesn't change it"
-    (db/init-collection! :things [(spreadsheet/normalize-entity things-config {:entity/id "1"
-                                                                               :thing/numbery "123"
-                                                                               :thing/multiy ["Gazonk" "Foo"]
-                                                                               :thing/refy ["2" "1"]})])
+    (init-things! [(spreadsheet/normalize-entity things-config {:entity/id "1"
+                                                                :thing/numbery "123"
+                                                                :thing/multiy ["Gazonk" "Foo"]
+                                                                :thing/refy ["2" "1"]})])
     (let [before (db/get-by-id :things "1")]
       ((spreadsheet/save-and-continue-handler things-config)
        {:path-params {:entity-id "1"}

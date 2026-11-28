@@ -32,7 +32,7 @@
   {"Name" :dlc/name
    "Base Game" :dlc/base-game
    "Year" :dlc/year
-   "Purchases" nil}) ; back reference
+   "Purchases" :dlc/purchases})
 
 (defn- single-reference [entity field]
   (let [ids (get entity field)]

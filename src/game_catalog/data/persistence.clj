@@ -22,60 +22,16 @@
 
 ;;;; Files
 
-;; The files also have the back references, though they are not stored in
-;; memory, so that the diffs show everything that changed. For example adding
-;; a game to a purchase also changes the game's file.
-
-(defn back-reference-fields
-  "Returns the back reference columns of the configs, sorted:
-   [{:collection-key :games              ; the entities whose files have the field
-     :field :game/purchases              ; the back reference column's entity key
-     :source-collection :purchases       ; the entities which refer to them
-     :source-field :purchase/base-games  ; the forward reference field
-     :single? false}]                    ; whether the forward field has only one ID"
-  [configs]
-  (->> (for [[collection-key config] configs
-             column (:columns config)
-             :when (:column/back-reference column)
-             :let [source-collection (:column/target-collection column)
-                   source-field (:column/back-reference column)
-                   source-column (->> (get-in configs [source-collection :columns])
-                                      (filter #(= source-field (:column/entity-key %)))
-                                      first)]]
-         (do
-           (when (= collection-key source-collection)
-             (throw (ex-info (str "Back references within a collection are not supported: " (:column/entity-key column))
-                             {:collection-key collection-key, :field (:column/entity-key column)})))
-           {:collection-key collection-key
-            :field (:column/entity-key column)
-            :source-collection source-collection
-            :source-field source-field
-            :single? (false? (:column/multiple? source-column))}))
-       (sort-by (juxt :collection-key :field))
-       vec))
-
 (defn entity-path [collection-key entity-id]
   (str (name collection-key) "/" entity-id ".json"))
 
-(defn- with-back-references [back-reference-fields collections collection-key entity]
-  (reduce (fn [entity {:keys [field source-collection source-field]}]
-            (assoc entity field (->> (db/referring-ids-in collections source-collection source-field (:entity/id entity))
-                                     (sort)
-                                     (vec))))
-          entity
-          (filter #(= collection-key (:collection-key %)) back-reference-fields)))
-
 (defn entity->file
-  "Returns the content of the entity's file: its fields, and its back
-   reference fields as lists of IDs sorted by ID. The collections are the
-   state of the whole database, which has the back references."
-  [configs collections collection-key entity]
-  (json/write-value-as-pretty-string
-    (with-back-references (back-reference-fields configs) collections collection-key entity)))
+  "Returns the content of the entity's file."
+  [entity]
+  (json/write-value-as-pretty-string entity))
 
 (defn file->entity
-  "Returns [collection-key entity] for the file. The entity is as it is in
-   the file, with the back reference fields; reconcile removes them."
+  "Returns [collection-key entity] for the file."
   [path content]
   (let [[_ dir] (re-matches #"([^/]+)/[^/]+" path)]
     (when-not dir
@@ -84,45 +40,20 @@
 
 (defn collections->files
   "Returns {path content} for all entities in the collections."
-  [configs collections]
-  (let [fields (back-reference-fields configs)]
-    (into {} (for [[collection-key entities] collections
-                   [entity-id entity] entities]
-               [(entity-path collection-key entity-id)
-                (json/write-value-as-pretty-string
-                  (with-back-references fields collections collection-key entity))]))))
-
-(defn- ->ids [value]
-  (cond
-    (nil? value) []
-    (sequential? value) (remove nil? value)
-    (= "" value) []
-    :else [value]))
-
-(defn- affected-entities
-  "The changed entities, and the old and new targets of their reference fields,
-   because the targets' files have the back references."
-  [configs before after]
-  (let [changed (db/changed-entities before after)
-        fields-by-source (group-by :source-collection (back-reference-fields configs))]
-    (into changed
-          (for [[collection-key entity-id] changed
-                {:keys [source-field] :as field} (get fields-by-source collection-key)
-                entity [(get-in before [collection-key entity-id])
-                        (get-in after [collection-key entity-id])]
-                target-id (->ids (get entity source-field))]
-            [(:collection-key field) target-id]))))
+  [collections]
+  (into {} (for [[collection-key entities] collections
+                 [entity-id entity] entities]
+             [(entity-path collection-key entity-id)
+              (entity->file entity)])))
 
 (defn file-changes
   "Returns {path content} for the files which differ between the before and
    after collections. The content is nil for deleted files."
-  [configs before after]
-  (->> (affected-entities configs before after)
+  [before after]
+  (->> (db/changed-entities before after)
        (keep (fn [[collection-key entity-id]]
-               (let [old-content (some->> (get-in before [collection-key entity-id])
-                                          (entity->file configs before collection-key))
-                     new-content (some->> (get-in after [collection-key entity-id])
-                                          (entity->file configs after collection-key))]
+               (let [old-content (some-> (get-in before [collection-key entity-id]) entity->file)
+                     new-content (some-> (get-in after [collection-key entity-id]) entity->file)]
                  (when (not= old-content new-content)
                    [(entity-path collection-key entity-id) new-content]))))
        (into {})))
@@ -133,30 +64,29 @@
 (defn reconcile
   "Makes the forward reference fields and the back reference fields agree,
    so that a link which exists in at least one direction exists in both.
-   The file collections have the entities as they are in the files.
+   References to entities which don't exist are kept, so that the user can
+   recover them manually.
 
-   Returns {:collections .. :fixes [..]}, where the collections are for the
-   database, without back reference fields, and each fix is a map with :fix
+   Returns {:collections .. :fixes [..]}, where each fix is a map with :fix
    and the entities and field. The fixes are:
    - :added-forward-reference: a back reference lists the source, but the
      source's field doesn't refer to the target. The ID is added to the end
      of the source's field.
    - :added-back-reference: the source refers to the target, but the target's
-     back reference doesn't list it. Only the target's file changes.
-   - :removed-missing-reference: a back reference lists an entity which
-     doesn't exist. Only the file changes.
+     back reference doesn't list it. The ID is added to the end of the
+     target's back reference field.
    - :conflict: a back reference lists the source, but the source's single
-     reference field refers to another target. The source's field wins."
+     reference field refers to another target. The source's field wins, and
+     the source is removed from the back reference."
   [configs file-collections]
-  (let [fields (back-reference-fields configs)
-        fields-by-collection (group-by :collection-key fields)
-        collections (reduce (fn [collections [collection-key entities]]
-                              (let [back-reference-keys (map :field (get fields-by-collection collection-key))]
-                                (assoc collections collection-key
-                                                   (update-vals entities #(apply dissoc % back-reference-keys)))))
+  (let [fields (db/back-reference-fields configs)
+        ;; A field which isn't in the files yet, for example of a new column, is empty
+        collections (reduce (fn [collections {:keys [collection-key field]}]
+                              (update collections collection-key
+                                      update-vals #(update % field (fn [ids] (vec (db/->ids ids))))))
                             file-collections
-                            file-collections)
-        ;; The back references in the files: add the missing forward references
+                            fields)
+        ;; The back references: add the missing forward references
         [collections fixes]
         (reduce (fn [[collections fixes] [{:keys [collection-key field source-collection source-field single?]} target-id source-id]]
                   (let [source (get-in collections [source-collection source-id])
@@ -166,41 +96,43 @@
                              :source [source-collection source-id]
                              :source-field source-field}]
                     (cond
-                      (nil? source)
-                      [collections (conj fixes (assoc fix :fix :removed-missing-reference))]
-
-                      (some #{target-id} (->ids value))
+                      (or (nil? source)
+                          (some #{target-id} (db/->ids value)))
                       [collections fixes]
 
-                      (and single? (seq (->ids value)))
-                      [collections (conj fixes (assoc fix :fix :conflict, :kept-target-id value))]
+                      (and single? (seq (db/->ids value)))
+                      [(update-in collections [collection-key target-id field] #(vec (remove #{source-id} %)))
+                       (conj fixes (assoc fix :fix :conflict, :kept-target-id value))]
 
                       :else
                       [(assoc-in collections [source-collection source-id source-field]
                                  (if single?
                                    target-id
-                                   (conj (vec (->ids value)) target-id)))
+                                   (conj (vec (db/->ids value)) target-id)))
                        (conj fixes (assoc fix :fix :added-forward-reference))])))
                 [collections []]
                 (for [{:keys [collection-key field] :as back-reference} fields
-                      [target-id target] (sort-by key (get file-collections collection-key))
-                      source-id (->ids (get target field))]
+                      [target-id target] (sort-by key (get collections collection-key))
+                      source-id (db/->ids (get target field))]
                   [back-reference target-id source-id]))
         ;; The forward references: add the missing back references
-        fixes (into fixes
-                    (for [{:keys [collection-key field source-collection source-field]} fields
-                          [source-id source] (sort-by key (get collections source-collection))
-                          target-id (distinct (->ids (get source source-field)))
-                          :let [target (get-in file-collections [collection-key target-id])]
-                          :when (and (some? target)
-                                     (not (some #{source-id} (->ids (get target field)))))]
-                      {:fix :added-back-reference
-                       :entity [collection-key target-id]
-                       :field field
-                       :source [source-collection source-id]
-                       :source-field source-field}))]
+        missing-back-references (for [{:keys [collection-key field source-collection source-field]} fields
+                                      [source-id source] (sort-by key (get collections source-collection))
+                                      target-id (distinct (db/->ids (get source source-field)))
+                                      :let [target (get-in collections [collection-key target-id])]
+                                      :when (and (some? target)
+                                                 (not (some #{source-id} (get target field))))]
+                                  {:fix :added-back-reference
+                                   :entity [collection-key target-id]
+                                   :field field
+                                   :source [source-collection source-id]
+                                   :source-field source-field})
+        collections (reduce (fn [collections {:keys [entity field source]}]
+                              (update-in collections (conj entity field) conj (second source)))
+                            collections
+                            missing-back-references)]
     {:collections collections
-     :fixes fixes}))
+     :fixes (into fixes missing-back-references)}))
 
 (defn- column-name [configs collection-key field]
   (or (->> (get-in configs [collection-key :columns])
@@ -224,10 +156,6 @@
       (str (describe collection-key target-id) ": " (column-name configs collection-key field)
            " added " (label source-collection source-id)
            " (it was in " (describe source-collection source-id) ": " (column-name configs source-collection source-field) ")")
-
-      :removed-missing-reference
-      (str (describe collection-key target-id) ": " (column-name configs collection-key field)
-           " removed " (label source-collection source-id) ", which doesn't exist")
 
       :conflict
       (str (describe collection-key target-id) ": " (column-name configs collection-key field)
@@ -256,7 +184,7 @@
    The commit message is (:message opts), or else it describes the changes
    using the collection configs. Returns the commit ID, or nil if no files changed."
   [repo configs before after opts]
-  (let [changes (file-changes configs before after)]
+  (let [changes (file-changes before after)]
     (when (seq changes)
       (let [message (or (:message opts)
                         (change-description/commit-message configs before after)
@@ -305,7 +233,7 @@
       (commit-changes! repo configs {} collections {:message message})))
   (let [files (repository/read-files repo)
         {:keys [collections] :as reconciled} (reconcile configs (files->collections (keys configs) files))
-        changes (->> (collections->files configs collections)
+        changes (->> (collections->files collections)
                      (remove (fn [[path content]]
                                (= content (get files path))))
                      (into {}))]
@@ -354,6 +282,10 @@
 (mount/defstate repository
   :start (do (log/info "Data repository:" (str (.getAbsoluteFile (File. ^String env/data-repository))))
              (git/open-repository env/data-repository)))
+
+(mount/defstate back-references
+  :start (db/set-back-reference-fields! (db/back-reference-fields collections/configs))
+  :stop (db/set-back-reference-fields! []))
 
 (mount/defstate loader
   :start (load-database! repository {:configs collections/configs

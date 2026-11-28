@@ -40,7 +40,7 @@
                 :thing/bar ["Bar" "Baz"]
                 :thing/nil nil
                 :thing/number 42}
-        content (persistence/entity->file {} {} :things entity)]
+        content (persistence/entity->file entity)]
     (testing "the file is pretty JSON"
       (is (= (str "{\n"
                   "  \"entity/id\": \"1\",\n"
@@ -68,28 +68,28 @@
         before {:things {"1" thing-1, "2" thing-2}
                 :stuff {"1" stuff-1}}]
     (testing "no changes"
-      (is (= {} (persistence/file-changes {} before before))))
+      (is (= {} (persistence/file-changes before before))))
 
     (testing "added entity"
       (let [thing-3 {:entity/id "3"}]
-        (is (= {"things/3.json" (persistence/entity->file {} {} :things thing-3)}
-               (persistence/file-changes {} before (assoc-in before [:things "3"] thing-3))))))
+        (is (= {"things/3.json" (persistence/entity->file thing-3)}
+               (persistence/file-changes before (assoc-in before [:things "3"] thing-3))))))
 
     (testing "modified entity"
       (let [thing-1b (assoc thing-1 :thing/foo "Changed")]
-        (is (= {"things/1.json" (persistence/entity->file {} {} :things thing-1b)}
-               (persistence/file-changes {} before (assoc-in before [:things "1"] thing-1b))))))
+        (is (= {"things/1.json" (persistence/entity->file thing-1b)}
+               (persistence/file-changes before (assoc-in before [:things "1"] thing-1b))))))
 
     (testing "deleted entity"
       (is (= {"things/1.json" nil}
-             (persistence/file-changes {} before (update before :things dissoc "1")))))
+             (persistence/file-changes before (update before :things dissoc "1")))))
 
     (testing "added collection"
-      (is (= {"gazonks/1.json" (persistence/entity->file {} {} :gazonks {:entity/id "1"})}
-             (persistence/file-changes {} before (assoc before :gazonks {"1" {:entity/id "1"}})))))
+      (is (= {"gazonks/1.json" (persistence/entity->file {:entity/id "1"})}
+             (persistence/file-changes before (assoc before :gazonks {"1" {:entity/id "1"}})))))
 
     (testing "an entity which is equal but not identical has no changes"
-      (is (= {} (persistence/file-changes {} before (assoc-in before [:things "1"] (into {} thing-1))))))))
+      (is (= {} (persistence/file-changes before (assoc-in before [:things "1"] (into {} thing-1))))))))
 
 (deftest commit-changes-test
   (testing "a transaction commits the changed files"
@@ -139,7 +139,7 @@
       (is (= commit-count (count (commit-messages)))))))
 
 (deftest files->collections-test
-  (let [file-1 (persistence/entity->file {} {} :things {:entity/id "1", :thing/foo "Foo"})]
+  (let [file-1 (persistence/entity->file {:entity/id "1", :thing/foo "Foo"})]
     (testing "groups the entities by collection, and has every collection even without files"
       (is (= {:things {"1" {:entity/id "1", :thing/foo "Foo"}}
               :stuff {}}
@@ -233,7 +233,7 @@
         (is (= "" (:out (shell/sh "git" "status" "--porcelain" :dir (str dir))))))
 
       (testing "commits the uncommitted changes"
-        (spit (io/file dir "things" "1.json") (persistence/entity->file {} {} :things {:entity/id "1", :thing/foo "Changed"}))
+        (spit (io/file dir "things" "1.json") (persistence/entity->file {:entity/id "1", :thing/foo "Changed"}))
         (reset-db!)
         (persistence/load-database! repo options)
         (is (= {:things {"1" {:entity/id "1", :thing/foo "Changed"}}}
@@ -251,7 +251,7 @@
     (is (every? seq (vals collections)))
 
     (testing "the files give the same entities as the import, and the references agree"
-      (let [files (persistence/collections->files collections/configs collections)]
+      (let [files (persistence/collections->files collections)]
         (is (= {:collections collections
                 :fixes []}
                (persistence/reconcile collections/configs (persistence/files->collections (keys collections/configs) files))))))))

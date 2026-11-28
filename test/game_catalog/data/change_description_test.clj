@@ -173,6 +173,19 @@
               "- Widgets removed \"Foo\"")
          (message (collections)))))
 
+(deftest back-reference-test
+  (testing "back reference fields are not described, because their forward references are"
+    (is (nil? (message (collections (assoc thing :thing/gizmos ["g1"]))
+                       (collections (assoc thing :thing/gizmos ["g1" "g2"])))))
+    (is (= (str "Thing \"Gazonk\": deleted\n"
+                "\n"
+                "Thing \"Gazonk\": deleted\n"
+                "- Name was \"Gazonk\"\n"
+                "- Tags removed \"Red\", \"Green\"\n"
+                "- Widgets removed \"Foo\"")
+           (message (collections (assoc thing :thing/gizmos ["g1"]))
+                    (collections))))))
+
 (deftest many-fields-test
   (testing "the subject has the field names, and the body has the changes"
     (is (= (str "Thing \"Gazonk\": changed Name, Tags\n"

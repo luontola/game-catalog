@@ -1,6 +1,7 @@
 (ns game-catalog.testing.util
   (:require [babashka.fs :as fs]
-            [clojure.test :refer :all])
+            [clojure.test :refer :all]
+            [game-catalog.data.db :as db])
   (:import (java.io File)))
 
 ;; these can be required to avoid IDE warnings about the built-in clojure.test/is macro special forms
@@ -23,3 +24,18 @@
                             :prefix "test"}]
      (let [~(with-meta sym {:tag `File}) (fs/file dir#)]
        ~@body)))
+
+(defn with-back-references
+  "Returns the collections with their back reference fields computed from
+   the forward references, sorted by ID. For setting up consistent test data."
+  [fields collections]
+  (reduce (fn [result {:keys [collection-key field source-collection source-field]}]
+            (update result collection-key
+                    update-vals (fn [target]
+                                  (assoc target field (->> (vals (get collections source-collection))
+                                                           (filter #(some #{(:entity/id target)} (db/->ids (get % source-field))))
+                                                           (map :entity/id)
+                                                           (sort)
+                                                           (vec))))))
+          collections
+          fields))

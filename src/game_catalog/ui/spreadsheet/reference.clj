@@ -10,9 +10,9 @@
 ;; The target collection's config determines how the entities are shown,
 ;; using its :reference-label and :reference-tooltip functions.
 ;;
-;; With :column/back-reference, the value is computed on read: it's the
-;; target entities whose :column/back-reference field refers to this entity.
-;; Back reference columns should also be :column/read-only?
+;; With :column/back-reference, the value is the IDs of the target entities
+;; whose :column/back-reference field refers to this entity. The database
+;; keeps it in sync, so back reference columns must be :column/read-only?
 
 (def form-field-name text/form-field-name)
 
@@ -25,16 +25,6 @@
                              vec)
     (str/blank? value) []
     :else [(str value)]))
-
-(defn- back-reference-ids [{:keys [column entity]}]
-  (let [target-collection (:column/target-collection column)
-        back-reference (:column/back-reference column)]
-    (db/referring-ids target-collection back-reference (:entity/id entity))))
-
-(defn value [{:keys [column entity] :as ctx}]
-  (if (:column/back-reference column)
-    (back-reference-ids ctx)
-    (get entity (:column/entity-key column))))
 
 (defn- target-config [{:keys [column config]}]
   (get-in config [:target-configs (:column/target-collection column)]))
@@ -61,20 +51,11 @@
    :tooltip (entity-tooltip target-config entity)})
 
 (defn- items
-  "Returns the referred entities. Forward references are in the order in
-   which the user added them. Back references have no order of their own,
-   so they are in the target collection's order."
+  "Returns the referred entities, in the order in which they were linked."
   [{:keys [column value] :as ctx}]
   (let [target-config (target-config ctx)
-        target-collection (:column/target-collection column)
-        ids (value->ids value)
-        ids (if (:column/back-reference column)
-              (->> ids
-                   (keep #(db/get-by-id target-collection %))
-                   (sort-entities target-config)
-                   (map :entity/id))
-              ids)]
-    (for [id ids]
+        target-collection (:column/target-collection column)]
+    (for [id (value->ids value)]
       (if-some [entity (db/get-by-id target-collection id)]
         (entity-item target-config entity)
         {:id id
@@ -295,23 +276,23 @@
 
 (defn referring-entities
   "Returns descriptions of the entities whose forward references refer
-   to the given entity. Deleting the entity would break those references."
+   to the given entity, from its back reference fields."
   [config entity-id]
-  (let [collection-key (:collection-key config)]
+  (let [entity (db/get-by-id (:collection-key config) entity-id)]
     (distinct
-      (for [[source-collection source-config] (:target-configs config)
-            column (:columns source-config)
-            :when (and (= collection-key (:column/target-collection column))
-                       (not (:column/back-reference column)))
-            referring-id (db/referring-ids source-collection (:column/entity-key column) entity-id)
-            :let [entity (db/get-by-id source-collection referring-id)]]
+      (for [column (:columns config)
+            :when (:column/back-reference column)
+            :let [source-collection (:column/target-collection column)
+                  source-config (get-in config [:target-configs source-collection])]
+            referring-id (value->ids (get entity (:column/entity-key column)))
+            :let [source (db/get-by-id source-collection referring-id)]
+            :when (some? source)]
         {:collection-key source-collection
-         :entity-id (:entity/id entity)
-         :label (entity-label source-config entity)}))))
+         :entity-id referring-id
+         :label (entity-label source-config source)}))))
 
 (def column-defaults
   {:column/type :reference
-   :column/value-fn value
    :column/viewer viewer
    :column/editor editor
    :column/parse-form-params parse-form-params

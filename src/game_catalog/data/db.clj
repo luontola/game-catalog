@@ -70,6 +70,108 @@
          [collection-key entity-id])))
 
 
+;;;; Back references
+
+;; A back reference field lists the entities which refer to the entity, for
+;; example a game's purchases. The back references are stored like any other
+;; field, and save! and delete! keep them in sync with the forward references.
+;; New links go to the end of the list, so the lists are in the user's order.
+
+(defn back-reference-fields
+  "Returns the back reference columns of the collection configs:
+   [{:collection-key :games              ; the entities which have the field
+     :field :game/purchases              ; the back reference column's entity key
+     :source-collection :purchases       ; the entities which refer to them
+     :source-field :purchase/base-games  ; the forward reference field
+     :single? false}]                    ; whether the forward field has only one ID"
+  [configs]
+  (->> (for [[collection-key config] configs
+             column (:columns config)
+             :when (:column/back-reference column)
+             :let [source-collection (:column/target-collection column)
+                   source-field (:column/back-reference column)
+                   source-column (->> (get-in configs [source-collection :columns])
+                                      (filter #(= source-field (:column/entity-key %)))
+                                      first)]]
+         {:collection-key collection-key
+          :field (:column/entity-key column)
+          :source-collection source-collection
+          :source-field source-field
+          :single? (false? (:column/multiple? source-column))})
+       (sort-by (juxt :collection-key :field))
+       vec))
+
+(defonce ^:private *back-reference-fields (atom []))
+
+(defn set-back-reference-fields!
+  "Sets the back reference fields, from back-reference-fields, which save!
+   and delete! keep in sync."
+  [fields]
+  (reset! *back-reference-fields (vec fields)))
+
+(defn ->ids
+  "Returns the IDs of a reference field's value, which may be a single ID
+   or a sequence of IDs."
+  [value]
+  (cond
+    (nil? value) []
+    (sequential? value) (remove #(or (nil? %) (= "" %)) value)
+    (= "" value) []
+    :else [value]))
+
+(defn- update-existing [collections collection-key entity-id f & args]
+  ;; References to entities which don't exist are left as they are
+  (if (contains? (get collections collection-key) entity-id)
+    (apply update-in collections [collection-key entity-id] f args)
+    collections))
+
+(defn- add-id [ids id]
+  (let [ids (vec (->ids ids))]
+    (if (some #{id} ids)
+      ids
+      (conj ids id))))
+
+(defn- remove-id [ids id]
+  (vec (remove #{id} (->ids ids))))
+
+(defn sync-back-references
+  "Returns the collections with the references to and from the entity
+   updated for its change from old-entity to new-entity: its old and new
+   targets' back references, and if it was deleted, the forward references
+   of the entities which referred to it. Either entity may be nil."
+  [fields collections collection-key old-entity new-entity]
+  (let [entity-id (:entity/id (or old-entity new-entity))]
+    (as-> collections collections
+      ;; The entity's targets
+      (reduce (fn [collections {:keys [field source-field] :as back-reference}]
+                (let [old-ids (distinct (->ids (get old-entity source-field)))
+                      new-ids (distinct (->ids (get new-entity source-field)))
+                      target-collection (:collection-key back-reference)]
+                  (as-> collections collections
+                    (reduce #(update-existing %1 target-collection %2 update field remove-id entity-id)
+                            collections
+                            (remove (set new-ids) old-ids))
+                    (reduce #(update-existing %1 target-collection %2 update field add-id entity-id)
+                            collections
+                            (remove (set old-ids) new-ids)))))
+              collections
+              (filter #(= collection-key (:source-collection %)) fields))
+      ;; The entities which referred to a deleted entity
+      (if (some? new-entity)
+        collections
+        (reduce (fn [collections {:keys [field source-collection source-field single?]}]
+                  (reduce #(update-existing %1 source-collection %2 update source-field
+                                            (fn [value]
+                                              (if single?
+                                                (when-not (= entity-id value)
+                                                  value)
+                                                (remove-id value entity-id))))
+                          collections
+                          (->ids (get old-entity field))))
+                collections
+                (filter #(= collection-key (:collection-key %)) fields))))))
+
+
 ;;;; Reading and writing
 
 (defn get-all [collection-key]
@@ -78,20 +180,57 @@
 (defn get-by-id [collection-key entity-id]
   (get-in @*collections [collection-key entity-id]))
 
-(defn save! [collection-key entity]
-  (assert-in-transaction)
-  (let [entity-id (:entity/id entity)]
-    (assert entity-id "entity was missing :entity/id")
-    (swap! *collections assoc-in [collection-key entity-id] entity)))
+(defn- with-current-back-references
+  "The back reference fields are not written by the caller: they come from
+   the old entity, or are empty for a new entity. Throws if the caller tried
+   to change them."
+  [fields collection-key old-entity entity]
+  (reduce (fn [entity {:keys [field]}]
+            (let [current (if old-entity
+                            (get old-entity field [])
+                            [])]
+              (when (and (contains? entity field)
+                         (not= current (get entity field)))
+                (throw (ex-info (str "Cannot change the back reference field " field " of " collection-key " " (:entity/id entity))
+                                {:field field, :old current, :new (get entity field)})))
+              (assoc entity field current)))
+          entity
+          (filter #(= collection-key (:collection-key %)) fields)))
 
-(defn delete! [collection-key entity-id]
+(defn save!
+  "Saves the entity, and updates the back references of its targets.
+   The entity's own back reference fields can't be changed."
+  [collection-key entity]
   (assert-in-transaction)
-  (swap! *collections update collection-key dissoc entity-id))
+  (let [entity-id (:entity/id entity)
+        fields @*back-reference-fields]
+    (assert entity-id "entity was missing :entity/id")
+    (swap! *collections (fn [collections]
+                          (let [old-entity (get-in collections [collection-key entity-id])
+                                entity (with-current-back-references fields collection-key old-entity entity)]
+                            (-> collections
+                                (assoc-in [collection-key entity-id] entity)
+                                (as-> $ (sync-back-references fields $ collection-key old-entity entity))))))))
+
+(defn delete!
+  "Deletes the entity, and removes the references to it in both directions:
+   its targets' back references, and the forward references of the entities
+   which refer to it."
+  [collection-key entity-id]
+  (assert-in-transaction)
+  (let [fields @*back-reference-fields]
+    (swap! *collections (fn [collections]
+                          (if-some [old-entity (get-in collections [collection-key entity-id])]
+                            (-> collections
+                                (update collection-key dissoc entity-id)
+                                (as-> $ (sync-back-references fields $ collection-key old-entity nil)))
+                            collections)))))
 
 (defn init-collection!
   "Replaces the collection's entities. This is for loading the data at startup,
    and for setting up tests, so it is not a write: it doesn't need a transaction,
-   and it doesn't call the commit hook."
+   and it doesn't call the commit hook. The back references must already agree
+   with the forward references."
   [collection-key entities]
   (let [entities-by-id (->> entities
                             (map (fn [entity]
@@ -100,47 +239,3 @@
                                      [entity-id entity])))
                             (into {}))]
     (swap! *collections assoc collection-key entities-by-id)))
-
-
-;;;; Reverse indexes
-
-;; An index is a pure function of the collection's immutable map, so it can be
-;; cached for as long as the collection map is the identical object. Every
-;; write creates a new collection map, so the index can't get out of sync.
-(def ^:private *reverse-indexes (atom {}))
-
-(defn- build-reverse-index [entities field]
-  (reduce (fn [index entity]
-            (let [value (get entity field)
-                  target-ids (if (sequential? value) value [value])]
-              (reduce (fn [index target-id]
-                        (update index target-id (fnil conj []) (:entity/id entity)))
-                      index
-                      (distinct (remove nil? target-ids)))))
-          {}
-          entities))
-
-(defn- reverse-index [collections collection-key field]
-  (let [collection (get collections collection-key)
-        cache-key [collection-key field]
-        cached (get @*reverse-indexes cache-key)]
-    (if (and cached (identical? collection (:collection cached)))
-      (:index cached)
-      (let [index (build-reverse-index (vals collection) field)]
-        (swap! *reverse-indexes assoc cache-key {:collection collection
-                                                 :index index})
-        index))))
-
-(defn referring-ids-in
-  "Returns the IDs of the entities in the collection whose field refers to
-   the target ID, in the given collections, for example the collections
-   before or after a transaction. The field may contain a single ID or a
-   sequence of IDs."
-  [collections collection-key field target-id]
-  (get (reverse-index collections collection-key field) target-id []))
-
-(defn referring-ids
-  "Returns the IDs of the entities in the collection whose field refers to
-   the target ID. The field may contain a single ID or a sequence of IDs."
-  [collection-key field target-id]
-  (referring-ids-in @*collections collection-key field target-id))

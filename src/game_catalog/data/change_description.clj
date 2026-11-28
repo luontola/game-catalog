@@ -40,10 +40,10 @@
   "The entity's fields to describe: the columns with an entity key, except
    back references which are not stored, and then the other keys."
   [config old-entity new-entity]
-  (let [columns (->> (:columns config)
-                     (filter :column/entity-key)
-                     (remove :column/back-reference))
+  (let [columns (filter :column/entity-key (:columns config))
+        ;; Back references are described by the changes of their forward references
         column-keys (set (map :column/entity-key columns))
+        columns (remove :column/back-reference columns)
         other-keys (->> (concat (keys old-entity) (keys new-entity))
                         (remove column-keys)
                         (remove #{:entity/id})
