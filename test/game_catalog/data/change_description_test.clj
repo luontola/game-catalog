@@ -20,12 +20,17 @@
                        :column/entity-key :thing/tags}
                       {:column/name "Widgets"
                        :column/entity-key :thing/widgets
-                       :column/target-collection :widgets}]}
+                       :column/target-collection :widgets
+                       :column/back-reference :widget/things}]}
    :widgets {:collection-key :widgets
              :entity-name "Widget"
              :reference-label :widget/name
              :columns [{:column/name "Name"
-                        :column/entity-key :widget/name}]}})
+                        :column/entity-key :widget/name}
+                       {:column/name "Things"
+                        :column/entity-key :widget/things
+                        :column/target-collection :things
+                        :column/back-reference :thing/widgets}]}})
 
 (def widgets
   {"w1" {:entity/id "w1", :widget/name "Foo"}
@@ -94,25 +99,24 @@
                        (collections (assoc thing :thing/tags nil)))))))
 
 (deftest reference-test
-  (testing "the values are the labels of the target entities"
-    (is (= "Thing \"Gazonk\": Widgets added \"Bar\""
+  (testing "an added reference is described as a link, with the labels of the entities"
+    (is (= "Linked Thing \"Gazonk\" and Widget \"Bar\""
            (message (changed :thing/widgets ["w1" "w2"])))))
 
   (testing "a target with a blank label"
-    (is (= "Thing \"Gazonk\": Widgets added \"(no label)\""
+    (is (= "Linked Thing \"Gazonk\" and Widget \"(no label)\""
            (message (changed :thing/widgets ["w1" "w3"])))))
 
   (testing "a missing target is shown as its ID"
-    (is (= "Thing \"Gazonk\": Widgets added \"w404\""
+    (is (= "Linked Thing \"Gazonk\" and Widget \"w404\""
            (message (changed :thing/widgets ["w1" "w404"])))))
 
   (testing "a deleted target has its label from before"
-    (is (= (str "Thing \"Gazonk\": Widgets removed \"Foo\"; Widget \"Foo\": deleted\n"
+    (is (= (str "Widget \"Foo\": deleted; Unlinked Thing \"Gazonk\" and Widget \"Foo\"\n"
                 "\n"
-                "Thing \"Gazonk\":\n"
-                "- Widgets removed \"Foo\"\n"
                 "Widget \"Foo\": deleted\n"
-                "- Name was \"Foo\"")
+                "- Name was \"Foo\"\n"
+                "Unlinked Thing \"Gazonk\" and Widget \"Foo\"")
            (message (-> (changed :thing/widgets [])
                         (update :widgets dissoc "w1")))))))
 
@@ -144,34 +148,188 @@
                                                 :thing/size 5})))))
 
   (testing "creating a reference target"
-    (is (= "Thing \"Gazonk\": Widgets added \"New\"; Widget \"New\": created"
+    (is (= "Widget \"New\": created; Linked Thing \"Gazonk\" and Widget \"New\""
            (-> (message (-> (changed :thing/widgets ["w1" "w4"])
                             (assoc-in [:widgets "w4"] {:entity/id "w4", :widget/name "New"})))
                (str/split-lines)
                (first))))))
 
 (deftest deleted-test
-  (is (= (str "Thing \"Gazonk\": deleted\n"
-              "\n"
-              "Thing \"Gazonk\": deleted\n"
-              "- Name was \"Gazonk\"\n"
-              "- Tags removed \"Red\", \"Green\"\n"
-              "- Widgets removed \"Foo\"")
-         (message (collections)))))
+  (testing "the links of a deleted entity are described as unlinked"
+    (is (= (str "Thing \"Gazonk\": deleted; Unlinked Thing \"Gazonk\" and Widget \"Foo\"\n"
+                "\n"
+                "Thing \"Gazonk\": deleted\n"
+                "- Name was \"Gazonk\"\n"
+                "- Tags removed \"Red\", \"Green\"\n"
+                "Unlinked Thing \"Gazonk\" and Widget \"Foo\"")
+           (message (collections))))))
 
-(deftest back-reference-test
-  (testing "both sides of a link are described"
-    (let [configs (update-in configs [:widgets :columns] conj {:column/name "Things"
-                                                               :column/entity-key :widget/things
-                                                               :column/target-collection :things
-                                                               :column/back-reference :thing/widgets})
-          before (-> (collections thing)
-                     (assoc-in [:widgets "w1" :widget/things] ["t1"]))
-          after (-> (collections (assoc thing :thing/widgets ["w1" "w2"]))
-                    (assoc-in [:widgets "w1" :widget/things] ["t1"])
-                    (assoc-in [:widgets "w2" :widget/things] ["t1"]))]
-      (is (= "Thing \"Gazonk\": Widgets added \"Bar\"; Widget \"Bar\": Things added \"Gazonk\""
-             (first (str/split-lines (change-description/commit-message configs before after))))))))
+(def link-configs
+  {:things {:collection-key :things
+            :entity-name "Thing"
+            :reference-label :thing/name
+            :columns [{:column/name "Name"
+                       :column/entity-key :thing/name}
+                      {:column/name "Widgets"
+                       :column/entity-key :thing/widgets
+                       :column/target-collection :widgets
+                       :column/back-reference :widget/things}
+                      {:column/name "Parts"
+                       :column/entity-key :thing/parts
+                       :column/target-collection :things
+                       :column/back-reference :thing/part-of}
+                      {:column/name "Part Of"
+                       :column/entity-key :thing/part-of
+                       :column/target-collection :things
+                       :column/back-reference :thing/parts}
+                      {:column/name "Twins"
+                       :column/entity-key :thing/twins
+                       :column/target-collection :things
+                       :column/back-reference :thing/twins}]}
+   :widgets {:collection-key :widgets
+             :entity-name "Widget"
+             :reference-label :widget/name
+             :columns [{:column/name "Name"
+                        :column/entity-key :widget/name}
+                       {:column/name "Things"
+                        :column/entity-key :widget/things
+                        :column/target-collection :things
+                        :column/back-reference :thing/widgets}]}})
+
+(def linkable
+  {:things {"t1" {:entity/id "t1", :thing/name "Foo", :thing/widgets [], :thing/parts [], :thing/part-of [], :thing/twins []}
+            "t2" {:entity/id "t2", :thing/name "Bar", :thing/widgets [], :thing/parts [], :thing/part-of [], :thing/twins []}}
+   :widgets {"w1" {:entity/id "w1", :widget/name "Gazonk", :widget/things []}
+             "w2" {:entity/id "w2", :widget/name "Qux", :widget/things []}
+             "w3" {:entity/id "w3", :widget/name "Quux", :widget/things []}}})
+
+(defn- link-message [before & links]
+  (let [after (reduce (fn [collections [collection-key entity-id field ids]]
+                        (assoc-in collections [collection-key entity-id field] ids))
+                      before
+                      links)]
+    (change-description/commit-message link-configs before after)))
+
+(deftest link-test
+  (testing "a link is stored on both sides, but described once"
+    (is (= "Linked Thing \"Foo\" and Widget \"Gazonk\""
+           (link-message linkable
+                         [:things "t1" :thing/widgets ["w1"]]
+                         [:widgets "w1" :widget/things ["t1"]]))))
+
+  (testing "a link which only one side has is described too"
+    (is (= "Linked Thing \"Foo\" and Widget \"Gazonk\""
+           (link-message linkable [:widgets "w1" :widget/things ["t1"]]))))
+
+  (testing "a replace is unlinked, then linked"
+    (is (= "Unlinked Thing \"Foo\" and Widget \"Gazonk\"; Linked Thing \"Foo\" and Widget \"Qux\""
+           (link-message (-> linkable
+                             (assoc-in [:things "t1" :thing/widgets] ["w1"])
+                             (assoc-in [:widgets "w1" :widget/things] ["t1"]))
+                         [:things "t1" :thing/widgets ["w2"]]
+                         [:widgets "w1" :widget/things []]
+                         [:widgets "w2" :widget/things ["t1"]]))))
+
+  (testing "a change of order only is a field change of one entity"
+    (is (= "Thing \"Foo\": Widgets reordered"
+           (link-message (-> linkable
+                             (assoc-in [:things "t1" :thing/widgets] ["w1" "w2"])
+                             (assoc-in [:widgets "w1" :widget/things] ["t1"])
+                             (assoc-in [:widgets "w2" :widget/things] ["t1"]))
+                         [:things "t1" :thing/widgets ["w2" "w1"]]))))
+
+  (testing "two columns of the same collection: the entities are in the order of the columns, which are named"
+    (is (= "Linked Thing \"Foo\" and Thing \"Bar\" (Parts / Part Of)"
+           (link-message linkable
+                         [:things "t1" :thing/parts ["t2"]]
+                         [:things "t2" :thing/part-of ["t1"]])))
+    (is (= "Linked Thing \"Bar\" and Thing \"Foo\" (Parts / Part Of)"
+           (link-message linkable
+                         [:things "t2" :thing/parts ["t1"]]
+                         [:things "t1" :thing/part-of ["t2"]]))))
+
+  (testing "a column which is its own back reference: the entities are in the order of their labels, and the column is named once"
+    (is (= "Linked Thing \"Bar\" and Thing \"Foo\" (Twins)"
+           (link-message linkable
+                         [:things "t1" :thing/twins ["t2"]]
+                         [:things "t2" :thing/twins ["t1"]]))))
+
+  (testing "a column which is its own back reference, and the only pair of its collection, is not named"
+    (let [link-configs (update-in link-configs [:things :columns]
+                                  (fn [columns]
+                                    (vec (remove #(#{:thing/parts :thing/part-of} (:column/entity-key %)) columns))))]
+      (is (= "Linked Thing \"Bar\" and Thing \"Foo\""
+             (change-description/commit-message link-configs
+                                                linkable
+                                                (-> linkable
+                                                    (assoc-in [:things "t1" :thing/twins] ["t2"])
+                                                    (assoc-in [:things "t2" :thing/twins] ["t1"])))))))
+
+  (testing "two collections which are linked by more than one pair of columns: the columns are named"
+    (let [link-configs (-> link-configs
+                           (update-in [:things :columns] conj {:column/name "Main Widget"
+                                                               :column/entity-key :thing/main-widget
+                                                               :column/target-collection :widgets
+                                                               :column/back-reference :widget/main-things})
+                           (update-in [:widgets :columns] conj {:column/name "Main Things"
+                                                                :column/entity-key :widget/main-things
+                                                                :column/target-collection :things
+                                                                :column/back-reference :thing/main-widget}))]
+      (is (= "Linked Thing \"Foo\" and Widget \"Gazonk\" (Main Widget / Main Things)"
+             (change-description/commit-message link-configs
+                                                linkable
+                                                (-> linkable
+                                                    (assoc-in [:things "t1" :thing/main-widget] ["w1"])
+                                                    (assoc-in [:widgets "w1" :widget/main-things] ["t1"])))))))
+
+  (testing "if the links don't fit in the subject, only the number of links"
+    (let [long-name (apply str (repeat 4 "abcdefghij"))
+          before (update linkable :widgets update-vals #(assoc % :widget/name long-name))]
+      (is (= (str "2 links added\n"
+                  "\n"
+                  "Linked Thing \"Foo\" and Widget \"" long-name "\"\n"
+                  "Linked Thing \"Foo\" and Widget \"" long-name "\"")
+             (link-message before
+                           [:things "t1" :thing/widgets ["w1" "w2"]]
+                           [:widgets "w1" :widget/things ["t1"]]
+                           [:widgets "w2" :widget/things ["t1"]])))))
+
+  (testing "the number of rows counts the linked entities"
+    (is (= "Changed 6 rows"
+           (-> (change-description/commit-message
+                 link-configs
+                 linkable
+                 (reduce (fn [collections n]
+                           (-> collections
+                               (assoc-in [:things (str "new" n)] {:entity/id (str "new" n)
+                                                                  :thing/name (str "Thing number " n)
+                                                                  :thing/widgets ["w1"]})
+                               (update-in [:widgets "w1" :widget/things] conj (str "new" n))))
+                         linkable
+                         (range 5)))
+               (str/split-lines)
+               (first))))))
+
+(deftest link-changes-test
+  (is (= [{:action :linked
+           :entities [{:collection-key :things
+                       :entity-id "t1"
+                       :entity-name "Thing"
+                       :label "Foo"
+                       :tooltip nil
+                       :field-name "Widgets"}
+                      {:collection-key :widgets
+                       :entity-id "w1"
+                       :entity-name "Widget"
+                       :label "Gazonk"
+                       :tooltip nil
+                       :field-name "Things"}]
+           :ambiguous? false}]
+         (change-description/link-changes link-configs
+                                          linkable
+                                          (-> linkable
+                                              (assoc-in [:things "t1" :thing/widgets] ["w1"])
+                                              (assoc-in [:widgets "w1" :widget/things] ["t1"]))))))
 
 (deftest many-fields-test
   (testing "the subject has the field names, and the body has the changes"
