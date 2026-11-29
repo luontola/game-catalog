@@ -61,20 +61,12 @@
 
 ;;;; Reconcile
 
-(defn- old-format->ids
-  "Single-valued references were stored as an ID or null."
-  [value]
-  (cond
-    (nil? value) []
-    (sequential? value) (vec value)
-    :else [value]))
-
-(defn- normalize-reference-fields
-  "Converts the reference fields to lists of IDs. A field which isn't in
-   the files yet, for example of a new column, is empty."
+(defn- with-empty-reference-fields
+  "A reference field which isn't in the files yet, for example of a new
+   column, is empty, as save! makes it."
   [fields collections]
   (reduce (fn [collections {:keys [collection-key field]}]
-            (update collections collection-key update-vals #(update % field old-format->ids)))
+            (update collections collection-key update-vals #(update % field (fn [ids] (or ids [])))))
           collections
           fields))
 
@@ -90,7 +82,7 @@
    ID is added to the end of the field."
   [configs file-collections]
   (let [fields (db/back-reference-fields configs)
-        collections (normalize-reference-fields fields file-collections)
+        collections (with-empty-reference-fields fields file-collections)
         fixes (for [{:keys [collection-key field target-collection back-reference-field]} fields
                     [source-id source] (sort-by key (get collections collection-key))
                     target-id (distinct (get source field))

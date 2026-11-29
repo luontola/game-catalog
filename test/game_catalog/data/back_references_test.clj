@@ -381,14 +381,6 @@
       (is (= ["w1" "w404"] (get-in result [:collections :things "t2" :thing/widgets])))
       (is (= [] (:fixes result)))))
 
-  (testing "old single-valued references: an ID or null becomes a list, without fixes"
-    (let [result (reconcile-files (-> consistent-files
-                                      (with-file :things {:entity/id "t1", :thing/name "Foo", :thing/widgets ["w2" "w1"], :thing/main-widget "w1"})
-                                      (with-file :things {:entity/id "t2", :thing/name "Bar", :thing/widgets ["w1"], :thing/main-widget nil})))]
-      (is (= {:collections collections
-              :fixes []}
-             result))))
-
   (testing "a new reference column: the files don't have its field yet"
     (let [result (reconcile-files (-> consistent-files
                                       (with-file :widgets {:entity/id "w1", :widget/name "Gazonk"})
