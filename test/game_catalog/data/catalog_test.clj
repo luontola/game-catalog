@@ -56,7 +56,7 @@
       (is (seq purchases))
 
       (testing "- all references point to existing entities"
-        (is (every? game-ids (keep :dlc/base-game dlcs)))
+        (is (every? game-ids (mapcat :dlc/base-game dlcs)))
         (is (every? game-ids (mapcat :purchase/base-games purchases)))
         (is (every? dlc-ids (mapcat :purchase/dlcs purchases))))
 

@@ -5,8 +5,10 @@
             [game-catalog.infra.json :as json]
             [game-catalog.ui.spreadsheet.text :as text]))
 
-;; The value is entity IDs referring to the :column/target-collection.
-;; With :column/multiple? it's a vector of IDs, otherwise a single ID.
+;; The value is a vector of entity IDs referring to the :column/target-collection.
+;; :column/max-values is only a hint for the editor: with 1 it replaces the
+;; value instead of adding to it. The value can still have more IDs, for example
+;; from old data, and then the editor lets the user only remove them.
 ;; The target collection's config determines how the entities are shown,
 ;; using its :reference-label and :reference-tooltip functions.
 ;;
@@ -147,12 +149,34 @@
 (defn new-entity [ctx query]
   {(:reference-label (target-config ctx)) (str/trim (str query))})
 
+(defn- replaced-id
+  "Returns the ID which the picker replaces, when the column is limited to
+   one value, and the value has exactly one ID."
+  [{:keys [column value]}]
+  (let [ids (value->ids value)]
+    (when (and (= 1 (:column/max-values column))
+               (= 1 (count ids)))
+      (first ids))))
+
+(defn- add-button?
+  "The add button is hidden when the value has more IDs than it can replace."
+  [{:keys [column value] :as ctx}]
+  (let [max-values (:column/max-values column)]
+    (or (nil? max-values)
+        (< (count (value->ids value)) max-values)
+        (some? (replaced-id ctx)))))
+
 (defn pick-attrs
   "The htmx attributes for a picker's option, which adds a reference to
-   an existing target entity or to a new one. The response has no picker,
-   which closes the picker."
+   an existing target entity or to a new one. If the column is limited to
+   one value, the request also removes the old reference. The response has
+   no picker, which closes the picker.
+
+   The ctx's :value must be the references which the user sees."
   [ctx params]
-  (request-attrs ctx "save-reference" params))
+  (request-attrs ctx "save-reference" (if-some [replaced-id (replaced-id ctx)]
+                                        (assoc params :remove replaced-id)
+                                        params)))
 
 (defn create-button
   "The highlighted option is the one which the Enter key picks."
@@ -169,20 +193,14 @@
          "Create " [:span.pill query]]))))
 
 (defn add-reference
-  "Returns the column's value with a reference to the target entity.
-   A single-value column's old reference is replaced."
-  [column value target-id]
-  (if (:column/multiple? column)
-    (vec (distinct (conj (value->ids value) target-id)))
-    target-id))
+  "Returns the value with a reference to the target entity at the end."
+  [value target-id]
+  (vec (distinct (conj (value->ids value) target-id))))
 
 (defn remove-reference
-  "Returns the column's value without the reference to the target entity."
-  [column value target-id]
-  (let [ids (vec (remove #(= target-id %) (value->ids value)))]
-    (if (:column/multiple? column)
-      ids
-      (first ids))))
+  "Returns the value without the reference to the target entity."
+  [value target-id]
+  (vec (remove #(= target-id %) (value->ids value))))
 
 (defn item-after
   "Returns the ID of the referred entity which is shown after the target entity."
@@ -231,12 +249,15 @@
    of the first search. Content without the picker closes the picker.
 
    The focus goes to the add button with :focus?, or to the remove button
-   of the referred entity in :focus-item."
+   of the referred entity in :focus-item. If there is no add button,
+   :focus? puts the focus on the last remove button."
   [{:keys [column form-id focus? picker-results] :as ctx}]
   (let [items (items ctx)
-        ;; Single-value columns replace the value instead of adding to it
-        replace? (and (not (:column/multiple? column))
-                      (seq items))]
+        add-button? (add-button? ctx)
+        replace? (some? (replaced-id ctx))
+        ctx (if (and focus? (not add-button?))
+              (assoc ctx :focus-item (:id (last items)))
+              ctx)]
     (h/html
       ;; Ensures that removing all references submits an empty value;
       ;; otherwise browsers omit the field entirely, which means "no change".
@@ -246,15 +267,16 @@
                :value ""}]
       (for [item items]
         (pill ctx item))
-      [:button.pill-button (merge (request-attrs ctx "reference-picker" {})
-                                  {:type "button"
-                                   :editor-entry-point true
-                                   :can-exit-edit-mode true
-                                   :id (button-id ctx "add")
-                                   :autofocus focus?
-                                   :aria-label (if replace? "Replace" "Add")})
-       [:span {:aria-hidden "true"}
-        (if replace? "⇄" "+")]]
+      (when add-button?
+        [:button.pill-button (merge (request-attrs ctx "reference-picker" {})
+                                    {:type "button"
+                                     :editor-entry-point true
+                                     :can-exit-edit-mode true
+                                     :id (button-id ctx "add")
+                                     :autofocus focus?
+                                     :aria-label (if replace? "Replace" "Add")})
+         [:span {:aria-hidden "true"}
+          (if replace? "⇄" "+")]])
       (when picker-results
         (picker ctx)))))
 
@@ -269,10 +291,7 @@
 (defn parse-form-params [params column]
   (let [field-name (form-field-name column)]
     (when (contains? params field-name)
-      (let [ids (value->ids (get params field-name))]
-        {(:column/entity-key column) (if (:column/multiple? column)
-                                       ids
-                                       (first ids))}))))
+      {(:column/entity-key column) (value->ids (get params field-name))})))
 
 (defn referring-entities
   "Returns descriptions of the entities whose forward references refer
@@ -297,4 +316,4 @@
    :column/editor editor
    :column/parse-form-params parse-form-params
    :column/target-collection nil
-   :column/multiple? true})
+   :column/max-values nil})

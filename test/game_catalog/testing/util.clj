@@ -1,7 +1,6 @@
 (ns game-catalog.testing.util
   (:require [babashka.fs :as fs]
-            [clojure.test :refer :all]
-            [game-catalog.data.db :as db])
+            [clojure.test :refer :all])
   (:import (java.io File)))
 
 ;; these can be required to avoid IDE warnings about the built-in clojure.test/is macro special forms
@@ -33,7 +32,7 @@
             (update result collection-key
                     update-vals (fn [target]
                                   (assoc target field (->> (vals (get collections source-collection))
-                                                           (filter #(some #{(:entity/id target)} (db/->ids (get % source-field))))
+                                                           (filter #(some #{(:entity/id target)} (get % source-field)))
                                                            (map :entity/id)
                                                            (sort)
                                                            (vec))))))

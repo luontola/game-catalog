@@ -18,12 +18,11 @@
                        :column/entity-key :thing/name}
                       {:column/name "Widgets"
                        :column/entity-key :thing/widgets
-                       :column/target-collection :widgets
-                       :column/multiple? true}
+                       :column/target-collection :widgets}
                       {:column/name "Main Widget"
                        :column/entity-key :thing/widget
                        :column/target-collection :widgets
-                       :column/multiple? false}]}
+                       :column/max-values 1}]}
    :widgets {:collection-key :widgets
              :entity-name "Widget"
              :reference-label :widget/name
@@ -46,8 +45,8 @@
   (into {} (map (juxt :entity/id identity)) entities))
 
 (def collections
-  {:things (by-id {:entity/id "t1", :thing/name "Foo", :thing/widgets ["w2" "w1"], :thing/widget "w1"}
-                  {:entity/id "t2", :thing/name "Bar", :thing/widgets ["w1"], :thing/widget nil})
+  {:things (by-id {:entity/id "t1", :thing/name "Foo", :thing/widgets ["w2" "w1"], :thing/widget ["w1"]}
+                  {:entity/id "t2", :thing/name "Bar", :thing/widgets ["w1"], :thing/widget []})
    :widgets (by-id {:entity/id "w1", :widget/name "Gazonk", :widget/things ["t1" "t2"], :widget/main-things ["t1"]}
                    {:entity/id "w2", :widget/name "Qux", :widget/things ["t1"], :widget/main-things []}
                    {:entity/id "w3", :widget/name "Quux", :widget/things [], :widget/main-things []})})
@@ -77,13 +76,11 @@
   (is (= [{:collection-key :widgets
            :field :widget/main-things
            :source-collection :things
-           :source-field :thing/widget
-           :single? true}
+           :source-field :thing/widget}
           {:collection-key :widgets
            :field :widget/things
            :source-collection :things
-           :source-field :thing/widgets
-           :single? false}]
+           :source-field :thing/widgets}]
          fields))
 
   (testing "every reference column needs a back reference column, so that the references can be kept in sync"
@@ -102,8 +99,8 @@
     (save! :things (assoc (db/get-by-id :things "t1") :thing/widgets ["w1"]))
     (is (= ["t2"] (:widget/things (db/get-by-id :widgets "w2")))))
 
-  (testing "replacing a single reference"
-    (save! :things (assoc (db/get-by-id :things "t1") :thing/widget "w3"))
+  (testing "replacing a reference"
+    (save! :things (assoc (db/get-by-id :things "t1") :thing/widget ["w3"]))
     (is (= [] (:widget/main-things (db/get-by-id :widgets "w1"))))
     (is (= ["t1"] (:widget/main-things (db/get-by-id :widgets "w3")))))
 
@@ -112,7 +109,7 @@
     (is (= {:widget/things [], :widget/main-things []} (widget-links "w4"))))
 
   (testing "a new entity which refers to others"
-    (save! :things {:entity/id "t3", :thing/widgets ["w4" "w1"], :thing/widget "w4"})
+    (save! :things {:entity/id "t3", :thing/widgets ["w4" "w1"], :thing/widget ["w4"]})
     (is (= {:widget/things ["t3"], :widget/main-things ["t3"]} (widget-links "w4")))
     (is (= ["t1" "t2" "t3"] (:widget/things (db/get-by-id :widgets "w1")))))
 
@@ -121,6 +118,10 @@
       (save! :things (assoc (db/get-by-id :things "t3") :thing/widgets ["w4" "w1" "w404"]))
       (is (= ["w4" "w1" "w404"] (:thing/widgets (db/get-by-id :things "t3"))))
       (is (= (:widgets before) (:widgets @db/*collections)))))
+
+  (testing "a reference field must be a list of IDs, so that an ID is not read as characters"
+    (is (thrown-with-msg? Exception #"The reference field :thing/widget of :things t1 must be a list of IDs: \"w3\""
+                          (save! :things (assoc (db/get-by-id :things "t1") :thing/widget "w3")))))
 
   (testing "the back reference fields can't be changed by saving"
     (is (thrown-with-msg? Exception #"Cannot change the back reference field :widget/things of :widgets w1"
@@ -141,15 +142,15 @@
     (is (= {:widget/things [], :widget/main-things []} (widget-links "w2"))))
 
   (testing "deleting a target removes it from the forward references which refer to it"
-    (save! :things (assoc (db/get-by-id :things "t2") :thing/widgets ["w2" "w1" "w3"], :thing/widget "w1"))
+    (save! :things (assoc (db/get-by-id :things "t2") :thing/widgets ["w2" "w1" "w3"], :thing/widget ["w1"]))
     (delete! :widgets "w1")
     (is (= ["w2" "w3"] (:thing/widgets (db/get-by-id :things "t2"))))
-    (is (nil? (:thing/widget (db/get-by-id :things "t2")))))
+    (is (= [] (:thing/widget (db/get-by-id :things "t2")))))
 
   (testing "references to entities which don't exist are kept"
-    (save! :things {:entity/id "t3", :thing/widgets ["w404" "w2"], :thing/widget "w404"})
+    (save! :things {:entity/id "t3", :thing/widgets ["w404" "w2"], :thing/widget ["w404"]})
     (delete! :widgets "w2")
-    (is (= {:entity/id "t3", :thing/widgets ["w404"], :thing/widget "w404"}
+    (is (= {:entity/id "t3", :thing/widgets ["w404"], :thing/widget ["w404"]}
            (db/get-by-id :things "t3"))))
 
   (testing "deleting an entity which doesn't exist changes nothing"
@@ -168,7 +169,7 @@
 (deftest self-reference-test
   (let [nodes-configs {:nodes {:columns [{:column/entity-key :node/parent
                                           :column/target-collection :nodes
-                                          :column/multiple? false}
+                                          :column/max-values 1}
                                          {:column/entity-key :node/children
                                           :column/target-collection :nodes
                                           :column/back-reference :node/parent
@@ -176,14 +177,14 @@
     (db/set-back-reference-fields! (db/back-reference-fields nodes-configs))
     (reset! db/*collections {})
     (save! :nodes {:entity/id "n1"})
-    (save! :nodes {:entity/id "n2", :node/parent "n1"})
-    (save! :nodes (assoc (db/get-by-id :nodes "n1") :node/parent "n1"))
-    (is (= {"n1" {:entity/id "n1", :node/parent "n1", :node/children ["n2" "n1"]}
-            "n2" {:entity/id "n2", :node/parent "n1", :node/children []}}
+    (save! :nodes {:entity/id "n2", :node/parent ["n1"]})
+    (save! :nodes (assoc (db/get-by-id :nodes "n1") :node/parent ["n1"]))
+    (is (= {"n1" {:entity/id "n1", :node/parent ["n1"], :node/children ["n2" "n1"]}
+            "n2" {:entity/id "n2", :node/parent ["n1"], :node/children []}}
            (:nodes @db/*collections)))
 
     (delete! :nodes "n1")
-    (is (= {"n2" {:entity/id "n2", :node/parent nil, :node/children []}}
+    (is (= {"n2" {:entity/id "n2", :node/parent [], :node/children []}}
            (:nodes @db/*collections)))))
 
 
@@ -195,7 +196,7 @@
   (for [{:keys [collection-key field source-collection source-field]} fields
         [target-id target] (get collections collection-key)
         :let [expected (->> (vals (get collections source-collection))
-                            (filter #(some #{target-id} (db/->ids (get % source-field))))
+                            (filter #(some #{target-id} (get % source-field)))
                             (map :entity/id)
                             (set))
               actual (get target field)]
@@ -209,7 +210,7 @@
   [collections]
   (for [{:keys [collection-key source-collection source-field]} fields
         [source-id source] (get collections source-collection)
-        target-id (db/->ids (get source source-field))
+        target-id (get source source-field)
         :when (and (not= "w404" target-id)
                    (not (contains? (get collections collection-key) target-id)))]
     {:source [source-collection source-id source-field], :target-id target-id}))
@@ -236,14 +237,14 @@
         some-widgets #(vec (distinct (repeatedly (.nextInt random 4) (fn [] (pick widget-ids)))))
         new-id (str (.nextInt random 1000000))]
     (case (.nextInt random 6)
-      0 (save! :things {:entity/id new-id, :thing/widgets (some-widgets), :thing/widget (pick widget-ids)})
+      0 (save! :things {:entity/id new-id, :thing/widgets (some-widgets), :thing/widget (some-widgets)})
       1 (save! :widgets {:entity/id new-id, :widget/name new-id})
       2 (some->> (pick (keys (:things collections))) (delete! :things))
       3 (some->> (pick (keys (:widgets collections))) (delete! :widgets))
       4 (when-some [id (pick (keys (:things collections)))]
           (save! :things (assoc (db/get-by-id :things id) :thing/widgets (some-widgets))))
       5 (when-some [id (pick (keys (:things collections)))]
-          (save! :things (assoc (db/get-by-id :things id) :thing/widget (pick (cons nil widget-ids))))))))
+          (save! :things (assoc (db/get-by-id :things id) :thing/widget (some-widgets)))))))
 
 (deftest random-changes-test
   (is true) ; avoid kaocha warning about forgetting an (is ...)
@@ -286,7 +287,7 @@
                                                                         :widget/things ["t1"]
                                                                         :widget/main-things ["t2"]}))]
       (is (= ["w2" "w1" "w3"] (get-in result [:collections :things "t1" :thing/widgets])))
-      (is (= "w3" (get-in result [:collections :things "t2" :thing/widget])))
+      (is (= ["w3"] (get-in result [:collections :things "t2" :thing/widget])))
       (is (= [{:fix :added-forward-reference
                :entity [:widgets "w3"], :field :widget/main-things
                :source [:things "t2"], :source-field :thing/widget}
@@ -316,23 +317,36 @@
                     (with-file :things {:entity/id "t2"
                                         :thing/name "Bar"
                                         :thing/widgets ["w1" "w404"]
-                                        :thing/widget nil}))
+                                        :thing/widget []}))
           result (reconcile-files files)]
       (is (= ["t404"] (get-in result [:collections :widgets "w3" :widget/things])))
       (is (= ["w1" "w404"] (get-in result [:collections :things "t2" :thing/widgets])))
       (is (= [] (:fixes result)))))
 
-  (testing "a back reference which conflicts with a single reference: the forward reference wins"
+  (testing "a field limited to one value can get more values, because the links are kept on both sides"
     (let [result (reconcile-files (with-file consistent-files :widgets {:entity/id "w2"
                                                                         :widget/name "Qux"
                                                                         :widget/things ["t1"]
                                                                         :widget/main-things ["t1"]}))]
-      (is (= collections (:collections result)))
-      (is (= [{:fix :conflict
+      (is (= ["w1" "w2"] (get-in result [:collections :things "t1" :thing/widget])))
+      (is (= [{:fix :added-forward-reference
                :entity [:widgets "w2"], :field :widget/main-things
-               :source [:things "t1"], :source-field :thing/widget
-               :kept-target-id "w1"}]
+               :source [:things "t1"], :source-field :thing/widget}]
              (:fixes result)))))
+
+  (testing "old single-valued references: an ID or null becomes a list, without fixes"
+    (let [result (reconcile-files (-> consistent-files
+                                      (with-file :things {:entity/id "t1", :thing/name "Foo", :thing/widgets ["w2" "w1"], :thing/widget "w1"})
+                                      (with-file :things {:entity/id "t2", :thing/name "Bar", :thing/widgets ["w1"], :thing/widget nil})))]
+      (is (= {:collections collections
+              :fixes []}
+             result))))
+
+  (testing "a missing forward reference field stays missing, because save! doesn't add it"
+    (let [result (reconcile-files (with-file consistent-files :things {:entity/id "t2", :thing/name "Bar", :thing/widgets ["w1"]}))]
+      (is (= (update-in collections [:things "t2"] dissoc :thing/widget)
+             (:collections result)))
+      (is (= [] (:fixes result)))))
 
   (testing "a new back reference column: the files don't have its field yet"
     (let [result (reconcile-files (-> consistent-files
@@ -365,19 +379,14 @@
              (message [fix] {"things/t1.json" "", "widgets/w3.json" ""}))))
 
     (testing "each kind of fix"
-      (is (= (str "Data recovery: 3 fixes in 3 files\n"
+      (is (= (str "Data recovery: 2 fixes in 3 files\n"
                   "\n"
                   "Thing \"Foo\": Widgets added \"Quux\" (it was in Widget \"Quux\": Things)\n"
-                  "Widget \"Qux\": Things added \"Bar\" (it was in Thing \"Bar\": Widgets)\n"
-                  "Widget \"Qux\": Main Things removed \"Foo\" (its Main Widget is \"Gazonk\")")
+                  "Widget \"Qux\": Things added \"Bar\" (it was in Thing \"Bar\": Widgets)")
              (message [fix
                        {:fix :added-back-reference
                         :entity [:widgets "w2"], :field :widget/things
-                        :source [:things "t2"], :source-field :thing/widgets}
-                       {:fix :conflict
-                        :entity [:widgets "w2"], :field :widget/main-things
-                        :source [:things "t1"], :source-field :thing/widget
-                        :kept-target-id "w1"}]
+                        :source [:things "t2"], :source-field :thing/widgets}]
                       {"things/t1.json" "", "widgets/w2.json" "", "widgets/w3.json" ""}))))
 
     (testing "many fixes: no body, because the diff shows them"

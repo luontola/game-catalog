@@ -269,14 +269,7 @@
       (is (= 404 (:status (search "4" {:column "thing/refy", :q "Foo"})))))))
 
 (deftest save-reference-handler-test
-  (let [columns (conj (:columns things-config)
-                      (assoc reference/column-defaults
-                        :column/name "Single Refy"
-                        :column/entity-key :thing/single-refy
-                        :column/target-collection :things
-                        :column/multiple? false))
-        things-config (assoc things-config :columns columns)
-        creatable-config (assoc things-config :reference-label :thing/texty)
+  (let [creatable-config (assoc things-config :reference-label :thing/texty)
         config (fn [target-config]
                  (assoc things-config :target-configs {:things target-config}))
         save! (fn [config entity-id params]
@@ -289,7 +282,7 @@
         focused (fn [response]
                   (->> (.select (html/parse-fragment (:body response)) "[autofocus]")
                        (map #(.attr ^Element % "aria-label"))))
-        entities [{:entity/id "1", :thing/texty "Foo", :thing/refy ["2"], :thing/single-refy "2"}
+        entities [{:entity/id "1", :thing/texty "Foo", :thing/refy ["2"]}
                   {:entity/id "2", :thing/texty "Bar"}
                   {:entity/id "3", :thing/texty "Gazonk"}]]
 
@@ -299,7 +292,7 @@
                                                            "thing/texty" "Foo 2"
                                                            "thing/refy" ["" "3"]})]
         (testing "saves the row"
-          (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["3"], :thing/single-refy "2", :thing/back-refy []}
+          (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["3"], :thing/back-refy []}
                  (db/get-by-id :things "1"))))
 
         (testing "returns the editor's content without the picker"
@@ -316,7 +309,7 @@
                                                            "thing/texty" "Foo 2"
                                                            "thing/refy" ["" "2"]})]
         (testing "saves the row and the new reference"
-          (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["2" "3"], :thing/single-refy "2", :thing/back-refy []}
+          (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["2" "3"], :thing/back-refy []}
                  (db/get-by-id :things "1"))))
 
         (testing "returns the editor's content with the new reference"
@@ -325,13 +318,26 @@
         (testing "focuses the add button, because the picker which had the focus is closed"
           (is (= ["Add"] (focused response))))))
 
-    (testing "picking to a single-value column replaces the reference"
+    (testing "picking with a removal replaces the reference:"
       (init-things! entities)
-      (let [response (save! (config creatable-config) "1" {:column "thing/single-refy"
+      (let [response (save! (config creatable-config) "1" {:column "thing/refy"
                                                            :target "3"
-                                                           "thing/single-refy" ["" "2"]})]
-        (is (= "3" (:thing/single-refy (db/get-by-id :things "1"))))
-        (is (= ["Gazonk ×"] (pills response)))))
+                                                           :remove "2"
+                                                           "thing/refy" ["" "2"]})]
+        (testing "saves the new reference instead of the old one"
+          (is (= ["3"] (:thing/refy (db/get-by-id :things "1"))))
+          (is (= ["Gazonk ×"] (pills response))))
+
+        (testing "focuses the add button, because the picker which had the focus is closed"
+          (is (= ["Add"] (focused response))))))
+
+    (testing "a removal and a pick of the same entity keeps the reference"
+      (init-things! entities)
+      (save! (config creatable-config) "1" {:column "thing/refy"
+                                            :target "2"
+                                            :remove "2"
+                                            "thing/refy" ["" "2"]})
+      (is (= ["2"] (:thing/refy (db/get-by-id :things "1")))))
 
     (testing "the form's references are used, instead of the saved references, because they are what the user sees"
       (init-things! entities)
@@ -347,7 +353,7 @@
                                                            "thing/texty" "Foo 2"
                                                            "thing/refy" ["" "2" "3"]})]
         (testing "saves the row without the reference"
-          (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["3"], :thing/single-refy "2", :thing/back-refy []}
+          (is (= {:entity/id "1", :thing/texty "Foo 2", :thing/refy ["3"], :thing/back-refy []}
                  (db/get-by-id :things "1")))
           (is (= ["Gazonk ×"] (pills response))))
 

@@ -387,7 +387,9 @@
 (defn- reference-search-results
   "Renders the target entities which match the query, for the reference picker."
   [{:keys [config column] :as ctx} query exclude-ids]
-  (let [target-config (-> (get-in config [:target-configs (:column/target-collection column)])
+  (let [;; The options replace a reference which the user sees
+        ctx (assoc ctx :value exclude-ids)
+        target-config (-> (get-in config [:target-configs (:column/target-collection column)])
                           ;; For the reference columns in the search results
                           (assoc :target-configs (:target-configs config)))
         {:keys [entities more]} (reference/search ctx query exclude-ids)]
@@ -463,7 +465,8 @@
    The request can add a reference to the column: the :target parameter
    is the ID of an existing target entity, and the :create parameter is
    the label of a new target entity to create. The :remove parameter is
-   the ID of a target entity whose reference to remove."
+   the ID of a target entity whose reference to remove. With both, the
+   reference is replaced: the removal is done first."
   [config]
   (fn [request]
     (let [params (:params request)
@@ -507,8 +510,8 @@
                                ;; references are the fallback for requests without the form.
                                old-value (get updates entity-key (get old-entity entity-key))
                                new-value (cond-> old-value
-                                           target-id (as-> $ (reference/add-reference column $ target-id))
-                                           remove-id (as-> $ (reference/remove-reference column $ remove-id)))]
+                                           remove-id (reference/remove-reference remove-id)
+                                           target-id (reference/add-reference target-id))]
                            {:entity (save-updates! config entity-id (assoc updates entity-key new-value))
                             :old-value old-value
                             :target-id target-id})))))]
@@ -516,7 +519,7 @@
         error
         (let [{:keys [entity old-value target-id]} result
               ;; The focus was on the remove button, which the response doesn't have
-              focus-item (when remove-id
+              focus-item (when (and remove-id (nil? target-id))
                            (reference/item-after (assoc ctx :value old-value) remove-id))]
           (html/response (reference/editor-content
                            (assoc (reference-editor-ctx config entity column)

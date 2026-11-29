@@ -18,7 +18,7 @@
                :column/name "Base Game"
                :column/entity-key :dlc/base-game
                :column/target-collection :games
-               :column/multiple? false)
+               :column/max-values 1)
              {:column/name "Year"
               :column/entity-key :dlc/year}
              (assoc reference/column-defaults
@@ -34,13 +34,5 @@
    "Year" :dlc/year
    "Purchases" :dlc/purchases})
 
-(defn- single-reference [entity field]
-  (let [ids (get entity field)]
-    (when (< 1 (count ids))
-      (throw (ex-info (str "Expected at most one reference in " field ": " (pr-str ids))
-                      {:field field, :entity entity})))
-    (assoc entity field (first ids))))
-
 (defn read-dlcs [database]
-  (->> (baserow/read-table database "DLCs" baserow-field-keys)
-       (mapv #(single-reference % :dlc/base-game))))
+  (baserow/read-table database "DLCs" baserow-field-keys))

@@ -61,6 +61,28 @@
 
 ;;;; Reconcile
 
+(defn- old-format->ids
+  "Single-valued references were stored as an ID or null."
+  [value]
+  (cond
+    (nil? value) []
+    (sequential? value) (vec value)
+    :else [value]))
+
+(defn- normalize-reference-fields
+  "Converts the reference fields to lists of IDs. A back reference field
+   which isn't in the files yet, for example of a new column, is empty.
+   A missing forward reference field stays missing, as save! leaves it."
+  [fields collections]
+  (reduce (fn [collections {:keys [collection-key field source-collection source-field]}]
+            (-> collections
+                (update collection-key update-vals #(update % field old-format->ids))
+                (update source-collection update-vals #(cond-> %
+                                                         (contains? % source-field)
+                                                         (update source-field old-format->ids)))))
+          collections
+          fields))
+
 (defn reconcile
   "Makes the forward reference fields and the back reference fields agree,
    so that a link which exists in at least one direction exists in both.
@@ -74,51 +96,34 @@
      of the source's field.
    - :added-back-reference: the source refers to the target, but the target's
      back reference doesn't list it. The ID is added to the end of the
-     target's back reference field.
-   - :conflict: a back reference lists the source, but the source's single
-     reference field refers to another target. The source's field wins, and
-     the source is removed from the back reference."
+     target's back reference field."
   [configs file-collections]
   (let [fields (db/back-reference-fields configs)
-        ;; A field which isn't in the files yet, for example of a new column, is empty
-        collections (reduce (fn [collections {:keys [collection-key field]}]
-                              (update collections collection-key
-                                      update-vals #(update % field (fn [ids] (vec (db/->ids ids))))))
-                            file-collections
-                            fields)
+        collections (normalize-reference-fields fields file-collections)
         ;; The back references: add the missing forward references
         [collections fixes]
-        (reduce (fn [[collections fixes] [{:keys [collection-key field source-collection source-field single?]} target-id source-id]]
+        (reduce (fn [[collections fixes] [{:keys [collection-key field source-collection source-field]} target-id source-id]]
                   (let [source (get-in collections [source-collection source-id])
-                        value (get source source-field)
-                        fix {:entity [collection-key target-id]
-                             :field field
-                             :source [source-collection source-id]
-                             :source-field source-field}]
-                    (cond
-                      (or (nil? source)
-                          (some #{target-id} (db/->ids value)))
+                        value (get source source-field)]
+                    (if (or (nil? source)
+                            (some #{target-id} value))
                       [collections fixes]
-
-                      (and single? (seq (db/->ids value)))
-                      [(update-in collections [collection-key target-id field] #(vec (remove #{source-id} %)))
-                       (conj fixes (assoc fix :fix :conflict, :kept-target-id value))]
-
-                      :else
                       [(assoc-in collections [source-collection source-id source-field]
-                                 (if single?
-                                   target-id
-                                   (conj (vec (db/->ids value)) target-id)))
-                       (conj fixes (assoc fix :fix :added-forward-reference))])))
+                                 (conj (vec value) target-id))
+                       (conj fixes {:fix :added-forward-reference
+                                    :entity [collection-key target-id]
+                                    :field field
+                                    :source [source-collection source-id]
+                                    :source-field source-field})])))
                 [collections []]
                 (for [{:keys [collection-key field] :as back-reference} fields
                       [target-id target] (sort-by key (get collections collection-key))
-                      source-id (db/->ids (get target field))]
+                      source-id (get target field)]
                   [back-reference target-id source-id]))
         ;; The forward references: add the missing back references
         missing-back-references (for [{:keys [collection-key field source-collection source-field]} fields
                                       [source-id source] (sort-by key (get collections source-collection))
-                                      target-id (distinct (db/->ids (get source source-field)))
+                                      target-id (distinct (get source source-field))
                                       :let [target (get-in collections [collection-key target-id])]
                                       :when (and (some? target)
                                                  (not (some #{source-id} (get target field))))]
@@ -141,7 +146,7 @@
            first)
       (subs (str field) 1)))
 
-(defn- describe-fix [configs collections {:keys [fix entity field source source-field kept-target-id]}]
+(defn- describe-fix [configs collections {:keys [fix entity field source source-field]}]
   (let [[collection-key target-id] entity
         [source-collection source-id] source
         describe #(change-description/entity-description configs collections %1 %2)
@@ -155,13 +160,7 @@
       :added-back-reference
       (str (describe collection-key target-id) ": " (column-name configs collection-key field)
            " added " (label source-collection source-id)
-           " (it was in " (describe source-collection source-id) ": " (column-name configs source-collection source-field) ")")
-
-      :conflict
-      (str (describe collection-key target-id) ": " (column-name configs collection-key field)
-           " removed " (label source-collection source-id)
-           " (its " (column-name configs source-collection source-field)
-           " is " (label collection-key kept-target-id) ")"))))
+           " (it was in " (describe source-collection source-id) ": " (column-name configs source-collection source-field) ")"))))
 
 (defn recovery-message
   "Returns the commit message for the files which reconcile changed."

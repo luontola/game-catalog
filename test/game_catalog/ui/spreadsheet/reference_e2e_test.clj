@@ -26,7 +26,7 @@
                             :column/name "Ref"
                             :column/entity-key :thing/ref
                             :column/target-collection :things
-                            :column/multiple? false)
+                            :column/max-values 1)
                           (assoc reference/column-defaults
                             :column/name "Referred By"
                             :column/entity-key :thing/referred-by
@@ -58,7 +58,7 @@
                       (db/init-collection! :things [{:entity/id "1"
                                                      :thing/name "Alfa"
                                                      :thing/refs ["2" "3"]
-                                                     :thing/ref "2"
+                                                     :thing/ref ["2"]
                                                      :thing/referred-by []
                                                      :thing/ref-of []}
                                                     {:entity/id "2"
@@ -270,7 +270,7 @@
       (wait-for-dialog message)
       (wait-for-deleted "2")
       (is (nil? (db/get-by-id :things "2")))
-      (is (= {:thing/refs ["3"], :thing/ref nil}
+      (is (= {:thing/refs ["3"], :thing/ref []}
              (select-keys (db/get-by-id :things "1") [:thing/refs :thing/ref])))
       (is (.isHidden (browser/locator ".status-bar")))))
 
@@ -366,7 +366,7 @@
       (.click (button ref-cell "Remove Bravo"))
       (is (= [] (wait-for-pills ref-cell [])))
       (is (has-focus-soon? (button ref-cell "Add")) (browser/focused-element))
-      (is (= {:thing/ref nil} (select-keys (db/get-by-id :things "1") [:thing/ref])))
+      (is (= {:thing/ref []} (select-keys (db/get-by-id :things "1") [:thing/ref])))
       (is (= [saved-reference saved-reference] (post-requests))))
 
     (testing "the server renders the button of a single-value column with the add icon when it has no value"
@@ -377,7 +377,7 @@
     (testing "exiting edit mode keeps the removals"
       (press! "F2")
       (wait-for-view-mode)
-      (is (= {:thing/refs ["2"], :thing/ref nil}
+      (is (= {:thing/refs ["2"], :thing/ref []}
              (select-keys (db/get-by-id :things "1") [:thing/refs :thing/ref]))))))
 
 (defn- picker-results []
@@ -498,7 +498,7 @@
       (wait-for-picker-closed)
       (is (= ["Charlie×"] (vec (.allTextContents (.locator ref-cell "[reference-item]")))))
       (is (has-focus-soon? (button ref-cell "Replace")) (browser/focused-element))
-      (is (= {:thing/ref "3"} (wait-for-saved {:thing/ref "3"}))))
+      (is (= {:thing/ref ["3"]} (wait-for-saved {:thing/ref ["3"]}))))
 
     (testing "closing the picker without picking makes no requests"
       (is (= {opened-picker 5 ; the tests above opened the picker five times
@@ -509,7 +509,7 @@
     (testing "exiting edit mode keeps the picked references"
       (press! "F2")
       (wait-for-view-mode)
-      (is (= {:thing/refs ["2" "3" "4"], :thing/ref "3"}
+      (is (= {:thing/refs ["2" "3" "4"], :thing/ref ["3"]}
              (select-keys (db/get-by-id :things "1") [:thing/refs :thing/ref]))))))
 
 (deftest create-test
@@ -560,13 +560,13 @@
       (wait-for-picker-closed)
       (.waitFor (.locator ref-cell "[reference-item]:has-text('Echo')"))
       (is (= ["Echo×"] (vec (.allTextContents (.locator ref-cell "[reference-item]")))))
-      (is (= {:thing/ref "6"} (wait-for-saved {:thing/ref "6"}))
+      (is (= {:thing/ref ["6"]} (wait-for-saved {:thing/ref ["6"]}))
           "saves the reference to the created entity"))
 
     (testing "exiting edit mode keeps the references to the created entities"
       (press! "F2")
       (wait-for-view-mode)
-      (is (= {:thing/refs ["2" "3" "5"], :thing/ref "6"}
+      (is (= {:thing/refs ["2" "3" "5"], :thing/ref ["6"]}
              (select-keys (db/get-by-id :things "1") [:thing/refs :thing/ref]))))))
 
 (defn- gate-requests!
@@ -692,7 +692,7 @@
 
     (testing "the old reference of a single-value column is not lost"
       (is (= ["Bravo×"] (pill-texts ref-cell)))
-      (is (= "2" (:thing/ref (db/get-by-id :things "1")))))
+      (is (= ["2"] (:thing/ref (db/get-by-id :things "1")))))
 
     (testing "the add button gets the focus, and the row stays in edit mode"
       (is (has-focus-soon? (button ref-cell "Replace")) (browser/focused-element))
@@ -707,7 +707,7 @@
       (press! "Enter")
       (wait-for-picker-closed)
       (is (= ["Echo×"] (pill-texts ref-cell)))
-      (is (= "5" (:thing/ref (db/get-by-id :things "1"))))
+      (is (= ["5"] (:thing/ref (db/get-by-id :things "1"))))
       (is (.isHidden (browser/locator ".status-bar")))
       (is (nil? (.getAttribute row "data-save-error"))))))
 

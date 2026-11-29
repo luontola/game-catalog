@@ -96,26 +96,19 @@
 
 (defn back-reference-fields
   "Returns the back reference columns of the collection configs:
-   [{:collection-key :games              ; the entities which have the field
-     :field :game/purchases              ; the back reference column's entity key
-     :source-collection :purchases       ; the entities which refer to them
-     :source-field :purchase/base-games  ; the forward reference field
-     :single? false}]                    ; whether the forward field has only one ID
+   [{:collection-key :games               ; the entities which have the field
+     :field :game/purchases               ; the back reference column's entity key
+     :source-collection :purchases        ; the entities which refer to them
+     :source-field :purchase/base-games}] ; the forward reference field
    Throws if a forward reference column has no back reference column."
   [configs]
   (let [fields (->> (for [[collection-key config] configs
                           column (:columns config)
-                          :when (:column/back-reference column)
-                          :let [source-collection (:column/target-collection column)
-                                source-field (:column/back-reference column)
-                                source-column (->> (get-in configs [source-collection :columns])
-                                                   (filter #(= source-field (:column/entity-key %)))
-                                                   first)]]
+                          :when (:column/back-reference column)]
                       {:collection-key collection-key
                        :field (:column/entity-key column)
-                       :source-collection source-collection
-                       :source-field source-field
-                       :single? (false? (:column/multiple? source-column))})
+                       :source-collection (:column/target-collection column)
+                       :source-field (:column/back-reference column)})
                     (sort-by (juxt :collection-key :field))
                     vec)]
     (validate-back-reference-columns! configs fields)
@@ -129,16 +122,6 @@
   [fields]
   (reset! *back-reference-fields (vec fields)))
 
-(defn ->ids
-  "Returns the IDs of a reference field's value, which may be a single ID
-   or a sequence of IDs."
-  [value]
-  (cond
-    (nil? value) []
-    (sequential? value) (remove #(or (nil? %) (= "" %)) value)
-    (= "" value) []
-    :else [value]))
-
 (defn- update-existing [collections collection-key entity-id f & args]
   ;; References to entities which don't exist are left as they are
   (if (contains? (get collections collection-key) entity-id)
@@ -146,13 +129,13 @@
     collections))
 
 (defn- add-id [ids id]
-  (let [ids (vec (->ids ids))]
+  (let [ids (vec ids)]
     (if (some #{id} ids)
       ids
       (conj ids id))))
 
 (defn- remove-id [ids id]
-  (vec (remove #{id} (->ids ids))))
+  (vec (remove #{id} ids)))
 
 (defn sync-back-references
   "Returns the collections with the references to and from the entity
@@ -164,8 +147,8 @@
     (as-> collections collections
       ;; The entity's targets
       (reduce (fn [collections {:keys [field source-field] :as back-reference}]
-                (let [old-ids (distinct (->ids (get old-entity source-field)))
-                      new-ids (distinct (->ids (get new-entity source-field)))
+                (let [old-ids (distinct (get old-entity source-field))
+                      new-ids (distinct (get new-entity source-field))
                       target-collection (:collection-key back-reference)]
                   (as-> collections collections
                     (reduce #(update-existing %1 target-collection %2 update field remove-id entity-id)
@@ -179,15 +162,10 @@
       ;; The entities which referred to a deleted entity
       (if (some? new-entity)
         collections
-        (reduce (fn [collections {:keys [field source-collection source-field single?]}]
-                  (reduce #(update-existing %1 source-collection %2 update source-field
-                                            (fn [value]
-                                              (if single?
-                                                (when-not (= entity-id value)
-                                                  value)
-                                                (remove-id value entity-id))))
+        (reduce (fn [collections {:keys [field source-collection source-field]}]
+                  (reduce #(update-existing %1 source-collection %2 update source-field remove-id entity-id)
                           collections
-                          (->ids (get old-entity field))))
+                          (get old-entity field)))
                 collections
                 (filter #(= collection-key (:collection-key %)) fields))))))
 
@@ -217,6 +195,18 @@
           entity
           (filter #(= collection-key (:collection-key %)) fields)))
 
+(defn- validate-forward-references!
+  "Throws if a reference field's value is not a list of IDs. For example,
+   a single ID string would be read as a list of characters."
+  [fields collection-key entity]
+  (doseq [{:keys [source-collection source-field]} fields
+          :when (= collection-key source-collection)
+          :let [value (get entity source-field)]
+          :when (not (or (nil? value) (sequential? value)))]
+    (throw (ex-info (str "The reference field " source-field " of " collection-key " " (:entity/id entity)
+                         " must be a list of IDs: " (pr-str value))
+                    {:field source-field, :value value}))))
+
 (defn save!
   "Saves the entity, and updates the back references of its targets.
    The entity's own back reference fields can't be changed."
@@ -225,6 +215,7 @@
   (let [entity-id (:entity/id entity)
         fields @*back-reference-fields]
     (assert entity-id "entity was missing :entity/id")
+    (validate-forward-references! fields collection-key entity)
     (swap! *collections (fn [collections]
                           (let [old-entity (get-in collections [collection-key entity-id])
                                 entity (with-current-back-references fields collection-key old-entity entity)]

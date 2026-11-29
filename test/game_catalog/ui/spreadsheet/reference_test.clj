@@ -26,7 +26,7 @@
     :column/target-collection :widgets))
 
 (def single-column
-  (assoc column :column/multiple? false))
+  (assoc column :column/max-values 1))
 
 (defn reset-collections-fixture [f]
   (mount/start #'db/*collections)
@@ -65,9 +65,6 @@
     (let [back-reference-column (assoc column :column/back-reference :widget/things)]
       (is (= "Gazonk, Foo, Bar" (html/visualize-html (str (.body (render-viewer {:column back-reference-column
                                                                                  :value ["w3" "w1" "w2"]}))))))))
-
-  (testing "renders a single ID"
-    (is (= "Bar" (html/visualize-html (str (reference/viewer {:config config, :column single-column, :value "w2"}))))))
 
   (testing "renders nothing for no references"
     (is (= "" (html/visualize-html (str (reference/viewer {:config config, :column column, :value nil})))))
@@ -175,11 +172,23 @@
       (is (= {:column "thing/widgets"} (json/read-value (.attr search "hx-vals"))))
       (is (= "<p>Results</p>" (.html (.selectFirst dialog ".reference-results"))))))
 
-  (testing "single reference: the button replaces the value instead of adding to it"
-    (let [doc (render-editor {:column single-column, :value "w2"})]
-      (is (= [{:value "w2", :text "Bar ×"}] (pills doc)))
-      (is (= ["Replace"] (add-button-labels doc))))
-    (is (= ["Add"] (add-button-labels (render-editor {:column single-column, :value nil})))))
+  (testing "limited to one value:"
+    (testing "the button replaces the value instead of adding to it"
+      (let [doc (render-editor {:column single-column, :value ["w2"]})]
+        (is (= [{:value "w2", :text "Bar ×"}] (pills doc)))
+        (is (= ["Replace"] (add-button-labels doc)))))
+
+    (testing "the button adds when there is no value"
+      (is (= ["Add"] (add-button-labels (render-editor {:column single-column, :value []})))))
+
+    (testing "with too many values, there is no button, but the values can be removed"
+      (let [doc (render-editor {:column single-column, :value ["w2" "w1"], :focus? true})]
+        (is (= [] (add-button-labels doc)))
+        (is (= ["Remove Bar" "Remove Foo"]
+               (mapv #(.attr ^Element % "aria-label") (.select doc "[reference-item] button"))))
+        (testing "and the focus goes to the last remove button"
+          (is (= ["things-form-1-thing/widgets-remove-w1"]
+                 (mapv #(.id ^Element %) (.select doc "[autofocus]"))))))))
 
   (testing "the buttons have IDs, so that the focus can stay on a button when the editor is rendered again"
     (let [doc (render-editor {:value ["w3" "w1"]})]
@@ -239,6 +248,11 @@
         (is (= {:widget/name "Qux"}
                (reference/new-entity ctx " Qux "))))))
 
+  (testing "limited to one value: also removes the old reference, to replace it"
+    (let [ctx {:config config, :entity {:entity/id "t1"}, :column single-column, :form-id "things-form-1", :value ["w2"]}
+          button (.selectFirst (html/parse-fragment (reference/create-button ctx "Qux" false)) "button")]
+      (is (= {:column "thing/widgets", :create "Qux", :remove "w2"} (json/read-value (.attr button "hx-vals"))))))
+
   (testing "the button can be the highlighted option, which the Enter key picks"
     (let [ctx {:config config, :column column, :form-id "things-form-1"}
           button (.selectFirst (html/parse-fragment (reference/create-button ctx "Qux" true)) "button")]
@@ -253,27 +267,40 @@
       (is (not (reference/creatable? {:config config, :column column})))
       (is (nil? (reference/create-button {:config config, :column column} "Qux" false))))))
 
+(deftest pick-attrs-test
+  (let [ctx {:config config, :entity {:entity/id "t1"}, :column column, :form-id "things-form-1"}
+        hx-vals (fn [ctx]
+                  (json/read-value (:hx-vals (reference/pick-attrs ctx {:target "w3"}))))]
+    (testing "adds a reference"
+      (is (= {:column "thing/widgets", :target "w3"}
+             (hx-vals (assoc ctx :value ["w1" "w2"])))))
+
+    (testing "limited to one value:"
+      (let [ctx (assoc ctx :column single-column)]
+        (testing "replaces the old reference"
+          (is (= {:column "thing/widgets", :target "w3", :remove "w1"}
+                 (hx-vals (assoc ctx :value ["" "w1"])))))
+
+        (testing "adds when there is no reference"
+          (is (= {:column "thing/widgets", :target "w3"}
+                 (hx-vals (assoc ctx :value [""])))))
+
+        (testing "adds when there are too many references, though the editor has no button for it"
+          (is (= {:column "thing/widgets", :target "w3"}
+                 (hx-vals (assoc ctx :value ["w1" "w2"])))))))))
+
 (deftest add-reference-test
-  (testing "multiple references: adds the reference"
-    (is (= ["w1" "w2"] (reference/add-reference column ["w1"] "w2")))
-    (is (= ["w1"] (reference/add-reference column nil "w1"))))
+  (testing "adds the reference to the end"
+    (is (= ["w1" "w2"] (reference/add-reference ["w1"] "w2")))
+    (is (= ["w1"] (reference/add-reference nil "w1"))))
 
-  (testing "multiple references: an entity is referred only once"
-    (is (= ["w1" "w2"] (reference/add-reference column ["w1" "w2"] "w1"))))
-
-  (testing "single reference: replaces the reference"
-    (is (= "w2" (reference/add-reference single-column "w1" "w2")))
-    (is (= "w1" (reference/add-reference single-column nil "w1")))))
+  (testing "an entity is referred only once"
+    (is (= ["w1" "w2"] (reference/add-reference ["w1" "w2"] "w1")))))
 
 (deftest remove-reference-test
-  (testing "multiple references: removes the reference"
-    (is (= ["w2"] (reference/remove-reference column ["w1" "w2"] "w1")))
-    (is (= [] (reference/remove-reference column ["w1"] "w1")))
-    (is (= ["w1"] (reference/remove-reference column ["w1"] "w2"))))
-
-  (testing "single reference: removes the reference"
-    (is (nil? (reference/remove-reference single-column "w1" "w1")))
-    (is (= "w1" (reference/remove-reference single-column "w1" "w2")))))
+  (is (= ["w2"] (reference/remove-reference ["w1" "w2"] "w1")))
+  (is (= [] (reference/remove-reference ["w1"] "w1")))
+  (is (= ["w1"] (reference/remove-reference ["w1"] "w2"))))
 
 (deftest item-after-test
   (let [ctx {:config config, :column column, :value ["w2" "w1" "w3"]}]
@@ -286,7 +313,7 @@
       (is (nil? (reference/item-after ctx "w404"))))))
 
 (deftest parse-form-params-test
-  (testing "multiple references"
+  (testing "the value is a list of IDs"
     (is (= {:thing/widgets ["w1" "w2"]}
            (reference/parse-form-params {"thing/widgets" ["" "w1" "w2"]} column)))
     (is (= {:thing/widgets ["w1"]}
@@ -294,13 +321,9 @@
     (is (= {:thing/widgets []}
            (reference/parse-form-params {"thing/widgets" ""} column))))
 
-  (testing "single reference"
-    (is (= {:thing/widgets "w1"}
-           (reference/parse-form-params {"thing/widgets" "w1"} single-column)))
-    (is (= {:thing/widgets "w1"}
-           (reference/parse-form-params {"thing/widgets" ["" "w1"]} single-column)))
-    (is (= {:thing/widgets nil}
-           (reference/parse-form-params {"thing/widgets" ""} single-column))))
+  (testing "also when limited to one value"
+    (is (= {:thing/widgets ["w1"]}
+           (reference/parse-form-params {"thing/widgets" ["" "w1"]} single-column))))
 
   (testing "no change when the field is not in the form"
     (is (nil? (reference/parse-form-params {} column)))))
