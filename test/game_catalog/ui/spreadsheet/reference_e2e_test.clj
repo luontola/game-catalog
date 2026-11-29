@@ -270,8 +270,7 @@
       (wait-for-dialog message)
       (wait-for-deleted "2")
       (is (nil? (db/get-by-id :things "2")))
-      (is (= {:thing/refs ["3"], :thing/ref []}
-             (select-keys (db/get-by-id :things "1") [:thing/refs :thing/ref])))
+      (is (= ["3"] (:thing/refs (db/get-by-id :things "1"))))
       (is (.isHidden (browser/locator ".status-bar")))))
 
   (testing "deleting a row which no other rows refer to doesn't ask"

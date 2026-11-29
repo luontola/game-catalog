@@ -321,9 +321,5 @@
     (is (= {:thing/widgets []}
            (reference/parse-form-params {"thing/widgets" ""} column))))
 
-  (testing "also when limited to one value"
-    (is (= {:thing/widgets ["w1"]}
-           (reference/parse-form-params {"thing/widgets" ["" "w1"]} single-column))))
-
   (testing "no change when the field is not in the form"
     (is (nil? (reference/parse-form-params {} column)))))

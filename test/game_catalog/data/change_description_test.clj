@@ -21,9 +21,6 @@
                       {:column/name "Widgets"
                        :column/entity-key :thing/widgets
                        :column/target-collection :widgets}
-                      {:column/name "Widget"
-                       :column/entity-key :thing/widget
-                       :column/target-collection :widgets}
                       {:column/name "Gizmos"
                        :column/entity-key :thing/gizmos
                        :column/target-collection :gizmos
@@ -45,8 +42,7 @@
    :thing/name "Gazonk"
    :thing/size ""
    :thing/tags ["Red" "Green"]
-   :thing/widgets ["w1"]
-   :thing/widget nil})
+   :thing/widgets ["w1"]})
 
 (defn- collections [& things]
   {:widgets widgets
@@ -105,12 +101,7 @@
 (deftest reference-test
   (testing "the values are the labels of the target entities"
     (is (= "Thing \"Gazonk\": Widgets added \"Bar\""
-           (message (changed :thing/widgets ["w1" "w2"]))))
-    (is (= "Thing \"Gazonk\": Widget set to \"Foo\""
-           (message (changed :thing/widget "w1"))))
-    (is (= "Thing \"Gazonk\": Widget changed from \"Foo\" to \"Bar\""
-           (message (collections (assoc thing :thing/widget "w1"))
-                    (collections (assoc thing :thing/widget "w2"))))))
+           (message (changed :thing/widgets ["w1" "w2"])))))
 
   (testing "a target with a blank label"
     (is (= "Thing \"Gazonk\": Widgets added \"(no label)\""

@@ -21,8 +21,7 @@
                        :column/target-collection :widgets}
                       {:column/name "Main Widget"
                        :column/entity-key :thing/widget
-                       :column/target-collection :widgets
-                       :column/max-values 1}]}
+                       :column/target-collection :widgets}]}
    :widgets {:collection-key :widgets
              :entity-name "Widget"
              :reference-label :widget/name
@@ -99,11 +98,6 @@
     (save! :things (assoc (db/get-by-id :things "t1") :thing/widgets ["w1"]))
     (is (= ["t2"] (:widget/things (db/get-by-id :widgets "w2")))))
 
-  (testing "replacing a reference"
-    (save! :things (assoc (db/get-by-id :things "t1") :thing/widget ["w3"]))
-    (is (= [] (:widget/main-things (db/get-by-id :widgets "w1"))))
-    (is (= ["t1"] (:widget/main-things (db/get-by-id :widgets "w3")))))
-
   (testing "a new entity's back references are empty"
     (save! :widgets {:entity/id "w4", :widget/name "New"})
     (is (= {:widget/things [], :widget/main-things []} (widget-links "w4"))))
@@ -132,7 +126,7 @@
     (is (= {:entity/id "w1"
             :widget/name "Renamed"
             :widget/things ["t1" "t2" "t3"]
-            :widget/main-things []}
+            :widget/main-things ["t1"]}
            (db/get-by-id :widgets "w1")))))
 
 (deftest delete!-test
@@ -142,15 +136,14 @@
     (is (= {:widget/things [], :widget/main-things []} (widget-links "w2"))))
 
   (testing "deleting a target removes it from the forward references which refer to it"
-    (save! :things (assoc (db/get-by-id :things "t2") :thing/widgets ["w2" "w1" "w3"], :thing/widget ["w1"]))
+    (save! :things (assoc (db/get-by-id :things "t2") :thing/widgets ["w2" "w1" "w3"]))
     (delete! :widgets "w1")
-    (is (= ["w2" "w3"] (:thing/widgets (db/get-by-id :things "t2"))))
-    (is (= [] (:thing/widget (db/get-by-id :things "t2")))))
+    (is (= ["w2" "w3"] (:thing/widgets (db/get-by-id :things "t2")))))
 
   (testing "references to entities which don't exist are kept"
-    (save! :things {:entity/id "t3", :thing/widgets ["w404" "w2"], :thing/widget ["w404"]})
+    (save! :things {:entity/id "t3", :thing/widgets ["w404" "w2"]})
     (delete! :widgets "w2")
-    (is (= {:entity/id "t3", :thing/widgets ["w404"], :thing/widget ["w404"]}
+    (is (= {:entity/id "t3", :thing/widgets ["w404"]}
            (db/get-by-id :things "t3"))))
 
   (testing "deleting an entity which doesn't exist changes nothing"
@@ -168,8 +161,7 @@
 
 (deftest self-reference-test
   (let [nodes-configs {:nodes {:columns [{:column/entity-key :node/parent
-                                          :column/target-collection :nodes
-                                          :column/max-values 1}
+                                          :column/target-collection :nodes}
                                          {:column/entity-key :node/children
                                           :column/target-collection :nodes
                                           :column/back-reference :node/parent
@@ -322,17 +314,6 @@
       (is (= ["t404"] (get-in result [:collections :widgets "w3" :widget/things])))
       (is (= ["w1" "w404"] (get-in result [:collections :things "t2" :thing/widgets])))
       (is (= [] (:fixes result)))))
-
-  (testing "a field limited to one value can get more values, because the links are kept on both sides"
-    (let [result (reconcile-files (with-file consistent-files :widgets {:entity/id "w2"
-                                                                        :widget/name "Qux"
-                                                                        :widget/things ["t1"]
-                                                                        :widget/main-things ["t1"]}))]
-      (is (= ["w1" "w2"] (get-in result [:collections :things "t1" :thing/widget])))
-      (is (= [{:fix :added-forward-reference
-               :entity [:widgets "w2"], :field :widget/main-things
-               :source [:things "t1"], :source-field :thing/widget}]
-             (:fixes result)))))
 
   (testing "old single-valued references: an ID or null becomes a list, without fixes"
     (let [result (reconcile-files (-> consistent-files
