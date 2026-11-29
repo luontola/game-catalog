@@ -41,8 +41,7 @@
                :column/name "Purchases"
                :column/entity-key :game/purchases
                :column/target-collection :purchases
-               :column/back-reference :purchase/base-games
-               :column/read-only? true)
+               :column/back-reference :purchase/base-games)
              (assoc select/column-defaults
                :column/name "Status"
                :column/entity-key :game/status
@@ -53,8 +52,7 @@
                :column/name "DLCs"
                :column/entity-key :game/dlcs
                :column/target-collection :dlcs
-               :column/back-reference :dlc/base-game
-               :column/read-only? true)]})
+               :column/back-reference :dlc/base-game)]})
 
 (def baserow-field-keys
   {"Name" :game/name

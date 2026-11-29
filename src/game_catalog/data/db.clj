@@ -1,5 +1,6 @@
 (ns game-catalog.data.db
-  (:require [mount.core :as mount])
+  (:require [clojure.string :as str]
+            [mount.core :as mount])
   (:import (java.util.concurrent.locks ReentrantLock)))
 
 (mount/defstate *collections
@@ -72,52 +73,71 @@
 
 ;;;; Back references
 
-;; A back reference field lists the entities which refer to the entity, for
-;; example a game's purchases. The back references are stored like any other
-;; field, and save! and delete! keep them in sync with the forward references.
-;; New links go to the end of the list, so the lists are in the user's order.
+;; A link between two entities is stored on both sides: each reference column
+;; names the column on the other side with :column/back-reference, and that
+;; column names it back. For example, a purchase's :purchase/base-games and
+;; a game's :game/purchases. Both sides can be edited, and save! and delete!
+;; keep the other side in sync. New links go to the end of the list, so each
+;; side keeps the user's order.
 
 (defn- validate-back-reference-columns!
-  "Throws if a forward reference column has no back reference column in
-   its target collection, because then the database couldn't keep the
-   references in sync: deleting the target would leave them dangling."
-  [configs fields]
-  (let [synced (set (map (juxt :source-collection :source-field) fields))
-        missing (for [[collection-key config] configs
-                      column (:columns config)
-                      :when (and (:column/target-collection column)
-                                 (not (:column/back-reference column))
-                                 (not (contains? synced [collection-key (:column/entity-key column)])))]
-                  [collection-key (:column/entity-key column)])]
-    (when (seq missing)
-      (throw (ex-info (str "Reference columns without a back reference column in the target collection: "
-                           (pr-str (vec (sort missing))))
-                      {:columns (vec (sort missing))})))))
+  "Throws if a reference column has no back reference column, or if its
+   back reference column doesn't name it back, because then the database
+   couldn't keep the two sides in sync."
+  [configs]
+  (let [columns (into {} (for [[collection-key config] configs
+                               column (:columns config)
+                               :when (:column/entity-key column)]
+                           [[collection-key (:column/entity-key column)] column]))
+        problems (for [[[collection-key field] column] (sort-by key columns)
+                       :let [target-collection (:column/target-collection column)
+                             back-reference-field (:column/back-reference column)
+                             back-reference-column (get columns [target-collection back-reference-field])]
+                       :when target-collection
+                       :let [problem (cond
+                                       (nil? back-reference-field)
+                                       "has no back reference column"
+
+                                       (nil? back-reference-column)
+                                       (str "has a back reference column which doesn't exist: " (pr-str [target-collection back-reference-field]))
+
+                                       (not (and (= collection-key (:column/target-collection back-reference-column))
+                                                 (= field (:column/back-reference back-reference-column))))
+                                       (str "has a back reference column which doesn't refer back to it: " (pr-str [target-collection back-reference-field])))]
+                       :when problem]
+                   (str (pr-str [collection-key field]) " " problem))]
+    (when (seq problems)
+      (throw (ex-info (str "Invalid reference columns:\n" (str/join "\n" problems))
+                      {:problems (vec problems)})))))
 
 (defn back-reference-fields
-  "Returns the back reference columns of the collection configs:
-   [{:collection-key :games               ; the entities which have the field
-     :field :game/purchases               ; the back reference column's entity key
-     :source-collection :purchases        ; the entities which refer to them
-     :source-field :purchase/base-games}] ; the forward reference field
-   Throws if a forward reference column has no back reference column."
+  "Returns the reference columns of the collection configs, one for each
+   side of a link:
+   [{:collection-key :purchases             ; the entities which have the field
+     :field :purchase/base-games            ; the reference column's entity key
+     :target-collection :games              ; the entities which it refers to
+     :back-reference-field :game/purchases} ; the field on the other side
+    {:collection-key :games
+     :field :game/purchases
+     :target-collection :purchases
+     :back-reference-field :purchase/base-games}]
+   Throws if the two sides of a link don't name each other."
   [configs]
-  (let [fields (->> (for [[collection-key config] configs
-                          column (:columns config)
-                          :when (:column/back-reference column)]
-                      {:collection-key collection-key
-                       :field (:column/entity-key column)
-                       :source-collection (:column/target-collection column)
-                       :source-field (:column/back-reference column)})
-                    (sort-by (juxt :collection-key :field))
-                    vec)]
-    (validate-back-reference-columns! configs fields)
-    fields))
+  (validate-back-reference-columns! configs)
+  (->> (for [[collection-key config] configs
+             column (:columns config)
+             :when (:column/target-collection column)]
+         {:collection-key collection-key
+          :field (:column/entity-key column)
+          :target-collection (:column/target-collection column)
+          :back-reference-field (:column/back-reference column)})
+       (sort-by (juxt :collection-key :field))
+       vec))
 
 (defonce ^:private *back-reference-fields (atom []))
 
 (defn set-back-reference-fields!
-  "Sets the back reference fields, from back-reference-fields, which save!
+  "Sets the reference fields, from back-reference-fields, which save!
    and delete! keep in sync."
   [fields]
   (reset! *back-reference-fields (vec fields)))
@@ -138,36 +158,25 @@
   (vec (remove #{id} ids)))
 
 (defn sync-back-references
-  "Returns the collections with the references to and from the entity
-   updated for its change from old-entity to new-entity: its old and new
-   targets' back references, and if it was deleted, the forward references
-   of the entities which referred to it. Either entity may be nil."
+  "Returns the collections with the other side of the entity's links
+   updated for its change from old-entity to new-entity: a target which
+   it no longer refers to loses it from the back reference field, and
+   a new target gets it at the end. A deleted entity (new-entity nil)
+   loses all its links. Either entity may be nil."
   [fields collections collection-key old-entity new-entity]
   (let [entity-id (:entity/id (or old-entity new-entity))]
-    (as-> collections collections
-      ;; The entity's targets
-      (reduce (fn [collections {:keys [field source-field] :as back-reference}]
-                (let [old-ids (distinct (get old-entity source-field))
-                      new-ids (distinct (get new-entity source-field))
-                      target-collection (:collection-key back-reference)]
-                  (as-> collections collections
-                    (reduce #(update-existing %1 target-collection %2 update field remove-id entity-id)
-                            collections
-                            (remove (set new-ids) old-ids))
-                    (reduce #(update-existing %1 target-collection %2 update field add-id entity-id)
-                            collections
-                            (remove (set old-ids) new-ids)))))
-              collections
-              (filter #(= collection-key (:source-collection %)) fields))
-      ;; The entities which referred to a deleted entity
-      (if (some? new-entity)
-        collections
-        (reduce (fn [collections {:keys [field source-collection source-field]}]
-                  (reduce #(update-existing %1 source-collection %2 update source-field remove-id entity-id)
+    (reduce (fn [collections {:keys [field target-collection back-reference-field]}]
+              (let [old-ids (distinct (get old-entity field))
+                    new-ids (distinct (get new-entity field))]
+                (as-> collections collections
+                  (reduce #(update-existing %1 target-collection %2 update back-reference-field remove-id entity-id)
                           collections
-                          (get old-entity field)))
-                collections
-                (filter #(= collection-key (:collection-key %)) fields))))))
+                          (remove (set new-ids) old-ids))
+                  (reduce #(update-existing %1 target-collection %2 update back-reference-field add-id entity-id)
+                          collections
+                          (remove (set old-ids) new-ids)))))
+            collections
+            (filter #(= collection-key (:collection-key %)) fields))))
 
 
 ;;;; Reading and writing
@@ -178,55 +187,48 @@
 (defn get-by-id [collection-key entity-id]
   (get-in @*collections [collection-key entity-id]))
 
-(defn- with-current-back-references
-  "The back reference fields are not written by the caller: they come from
-   the old entity, or are empty for a new entity. Throws if the caller tried
-   to change them."
+(defn- with-missing-reference-fields
+  "A reference field which the entity doesn't have keeps its old value,
+   or is empty for a new entity, so that saving a part of an entity doesn't
+   remove its links, and every entity has all its reference fields."
   [fields collection-key old-entity entity]
   (reduce (fn [entity {:keys [field]}]
-            (let [current (if old-entity
-                            (get old-entity field [])
-                            [])]
-              (when (and (contains? entity field)
-                         (not= current (get entity field)))
-                (throw (ex-info (str "Cannot change the back reference field " field " of " collection-key " " (:entity/id entity))
-                                {:field field, :old current, :new (get entity field)})))
-              (assoc entity field current)))
+            (if (contains? entity field)
+              entity
+              (assoc entity field (get old-entity field []))))
           entity
           (filter #(= collection-key (:collection-key %)) fields)))
 
-(defn- validate-forward-references!
+(defn- validate-reference-fields!
   "Throws if a reference field's value is not a list of IDs. For example,
    a single ID string would be read as a list of characters."
   [fields collection-key entity]
-  (doseq [{:keys [source-collection source-field]} fields
-          :when (= collection-key source-collection)
-          :let [value (get entity source-field)]
+  (doseq [{:keys [field] :as reference-field} fields
+          :when (= collection-key (:collection-key reference-field))
+          :let [value (get entity field)]
           :when (not (or (nil? value) (sequential? value)))]
-    (throw (ex-info (str "The reference field " source-field " of " collection-key " " (:entity/id entity)
+    (throw (ex-info (str "The reference field " field " of " collection-key " " (:entity/id entity)
                          " must be a list of IDs: " (pr-str value))
-                    {:field source-field, :value value}))))
+                    {:field field, :value value}))))
 
 (defn save!
-  "Saves the entity, and updates the back references of its targets.
-   The entity's own back reference fields can't be changed."
+  "Saves the entity, and updates the other side of its links. A reference
+   field which the entity doesn't have keeps its old value."
   [collection-key entity]
   (assert-in-transaction)
   (let [entity-id (:entity/id entity)
         fields @*back-reference-fields]
     (assert entity-id "entity was missing :entity/id")
-    (validate-forward-references! fields collection-key entity)
+    (validate-reference-fields! fields collection-key entity)
     (swap! *collections (fn [collections]
                           (let [old-entity (get-in collections [collection-key entity-id])
-                                entity (with-current-back-references fields collection-key old-entity entity)]
+                                entity (with-missing-reference-fields fields collection-key old-entity entity)]
                             (-> collections
                                 (assoc-in [collection-key entity-id] entity)
                                 (as-> $ (sync-back-references fields $ collection-key old-entity entity))))))))
 
 (defn delete!
-  "Deletes the entity, and removes the references to it in both directions:
-   its targets' back references, and the forward references of the entities
-   which refer to it."
+  "Deletes the entity, and removes its links from the other side."
   [collection-key entity-id]
   (assert-in-transaction)
   (let [fields @*back-reference-fields]
@@ -240,8 +242,8 @@
 (defn init-collection!
   "Replaces the collection's entities. This is for loading the data at startup,
    and for setting up tests, so it is not a write: it doesn't need a transaction,
-   and it doesn't call the commit hook. The back references must already agree
-   with the forward references."
+   and it doesn't call the commit hook. The two sides of each link must
+   already agree."
   [collection-key entities]
   (let [entities-by-id (->> entities
                             (map (fn [entity]

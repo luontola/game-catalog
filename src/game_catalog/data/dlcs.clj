@@ -18,6 +18,7 @@
                :column/name "Base Game"
                :column/entity-key :dlc/base-game
                :column/target-collection :games
+               :column/back-reference :game/dlcs
                :column/max-values 1)
              {:column/name "Year"
               :column/entity-key :dlc/year}
@@ -25,8 +26,7 @@
                :column/name "Purchases"
                :column/entity-key :dlc/purchases
                :column/target-collection :purchases
-               :column/back-reference :purchase/dlcs
-               :column/read-only? true)]})
+               :column/back-reference :purchase/dlcs)]})
 
 (def baserow-field-keys
   {"Name" :dlc/name

@@ -61,11 +61,6 @@
              (links doc))))
     (is (= "Bar, Foo" (html/visualize-html (str (.body (render-viewer {:value ["w2" "w1"]})))))))
 
-  (testing "renders back references in the order in which they were linked"
-    (let [back-reference-column (assoc column :column/back-reference :widget/things)]
-      (is (= "Gazonk, Foo, Bar" (html/visualize-html (str (.body (render-viewer {:column back-reference-column
-                                                                                 :value ["w3" "w1" "w2"]}))))))))
-
   (testing "renders nothing for no references"
     (is (= "" (html/visualize-html (str (reference/viewer {:config config, :column column, :value nil})))))
     (is (= "" (html/visualize-html (str (reference/viewer {:config config, :column column, :value []}))))))

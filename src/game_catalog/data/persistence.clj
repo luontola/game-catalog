@@ -70,74 +70,44 @@
     :else [value]))
 
 (defn- normalize-reference-fields
-  "Converts the reference fields to lists of IDs. A back reference field
-   which isn't in the files yet, for example of a new column, is empty.
-   A missing forward reference field stays missing, as save! leaves it."
+  "Converts the reference fields to lists of IDs. A field which isn't in
+   the files yet, for example of a new column, is empty."
   [fields collections]
-  (reduce (fn [collections {:keys [collection-key field source-collection source-field]}]
-            (-> collections
-                (update collection-key update-vals #(update % field old-format->ids))
-                (update source-collection update-vals #(cond-> %
-                                                         (contains? % source-field)
-                                                         (update source-field old-format->ids)))))
+  (reduce (fn [collections {:keys [collection-key field]}]
+            (update collections collection-key update-vals #(update % field old-format->ids)))
           collections
           fields))
 
 (defn reconcile
-  "Makes the forward reference fields and the back reference fields agree,
-   so that a link which exists in at least one direction exists in both.
-   References to entities which don't exist are kept, so that the user can
-   recover them manually.
+  "Makes the two sides of each link agree, so that a link which is listed
+   on at least one side is listed on both. References to entities which
+   don't exist are kept, so that the user can recover them manually.
 
    Returns {:collections .. :fixes [..]}, where each fix is a map with :fix
-   and the entities and field. The fixes are:
-   - :added-forward-reference: a back reference lists the source, but the
-     source's field doesn't refer to the target. The ID is added to the end
-     of the source's field.
-   - :added-back-reference: the source refers to the target, but the target's
-     back reference doesn't list it. The ID is added to the end of the
-     target's back reference field."
+   and the entities and fields. The only fix is :added-back-reference:
+   the :source entity's :source-field refers to the :entity, but the
+   :entity's back reference :field doesn't list the source. The source's
+   ID is added to the end of the field."
   [configs file-collections]
   (let [fields (db/back-reference-fields configs)
         collections (normalize-reference-fields fields file-collections)
-        ;; The back references: add the missing forward references
-        [collections fixes]
-        (reduce (fn [[collections fixes] [{:keys [collection-key field source-collection source-field]} target-id source-id]]
-                  (let [source (get-in collections [source-collection source-id])
-                        value (get source source-field)]
-                    (if (or (nil? source)
-                            (some #{target-id} value))
-                      [collections fixes]
-                      [(assoc-in collections [source-collection source-id source-field]
-                                 (conj (vec value) target-id))
-                       (conj fixes {:fix :added-forward-reference
-                                    :entity [collection-key target-id]
-                                    :field field
-                                    :source [source-collection source-id]
-                                    :source-field source-field})])))
-                [collections []]
-                (for [{:keys [collection-key field] :as back-reference} fields
-                      [target-id target] (sort-by key (get collections collection-key))
-                      source-id (get target field)]
-                  [back-reference target-id source-id]))
-        ;; The forward references: add the missing back references
-        missing-back-references (for [{:keys [collection-key field source-collection source-field]} fields
-                                      [source-id source] (sort-by key (get collections source-collection))
-                                      target-id (distinct (get source source-field))
-                                      :let [target (get-in collections [collection-key target-id])]
-                                      :when (and (some? target)
-                                                 (not (some #{source-id} (get target field))))]
-                                  {:fix :added-back-reference
-                                   :entity [collection-key target-id]
-                                   :field field
-                                   :source [source-collection source-id]
-                                   :source-field source-field})
+        fixes (for [{:keys [collection-key field target-collection back-reference-field]} fields
+                    [source-id source] (sort-by key (get collections collection-key))
+                    target-id (distinct (get source field))
+                    :let [target (get-in collections [target-collection target-id])]
+                    :when (and (some? target)
+                               (not (some #{source-id} (get target back-reference-field))))]
+                {:fix :added-back-reference
+                 :entity [target-collection target-id]
+                 :field back-reference-field
+                 :source [collection-key source-id]
+                 :source-field field})
         collections (reduce (fn [collections {:keys [entity field source]}]
-                              (update-in collections (conj entity field) conj (second source)))
+                              (update-in collections (conj entity field) (fnil conj []) (second source)))
                             collections
-                            missing-back-references)]
+                            fixes)]
     {:collections collections
-     :fixes (into fixes missing-back-references)}))
+     :fixes (vec fixes)}))
 
 (defn- column-name [configs collection-key field]
   (or (->> (get-in configs [collection-key :columns])
@@ -152,11 +122,6 @@
         describe #(change-description/entity-description configs collections %1 %2)
         label #(change-description/quoted-label configs collections %1 %2)]
     (case fix
-      :added-forward-reference
-      (str (describe source-collection source-id) ": " (column-name configs source-collection source-field)
-           " added " (label collection-key target-id)
-           " (it was in " (describe collection-key target-id) ": " (column-name configs collection-key field) ")")
-
       :added-back-reference
       (str (describe collection-key target-id) ": " (column-name configs collection-key field)
            " added " (label source-collection source-id)

@@ -12,9 +12,9 @@
 ;; The target collection's config determines how the entities are shown,
 ;; using its :reference-label and :reference-tooltip functions.
 ;;
-;; With :column/back-reference, the value is the IDs of the target entities
-;; whose :column/back-reference field refers to this entity. The database
-;; keeps it in sync, so back reference columns must be :column/read-only?
+;; A link is stored on both sides: :column/back-reference is the target
+;; collection's column which lists the entities that refer to its entities.
+;; The two columns name each other, and the database keeps them in sync.
 
 (def form-field-name text/form-field-name)
 
@@ -293,22 +293,23 @@
     (when (contains? params field-name)
       {(:column/entity-key column) (value->ids (get params field-name))})))
 
-(defn referring-entities
-  "Returns descriptions of the entities whose forward references refer
-   to the given entity, from its back reference fields."
+(defn linked-entities
+  "Returns descriptions of the existing entities which the given entity is
+   linked to, in either direction. Both sides of a link are stored, so the
+   entity's own reference fields list them all."
   [config entity-id]
   (let [entity (db/get-by-id (:collection-key config) entity-id)]
     (distinct
       (for [column (:columns config)
-            :when (:column/back-reference column)
-            :let [source-collection (:column/target-collection column)
-                  source-config (get-in config [:target-configs source-collection])]
-            referring-id (value->ids (get entity (:column/entity-key column)))
-            :let [source (db/get-by-id source-collection referring-id)]
-            :when (some? source)]
-        {:collection-key source-collection
-         :entity-id referring-id
-         :label (entity-label source-config source)}))))
+            :when (:column/target-collection column)
+            :let [target-collection (:column/target-collection column)
+                  target-config (get-in config [:target-configs target-collection])]
+            target-id (value->ids (get entity (:column/entity-key column)))
+            :let [target (db/get-by-id target-collection target-id)]
+            :when (some? target)]
+        {:collection-key target-collection
+         :entity-id target-id
+         :label (entity-label target-config target)}))))
 
 (def column-defaults
   {:column/type :reference

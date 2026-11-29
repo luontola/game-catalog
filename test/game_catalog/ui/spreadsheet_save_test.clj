@@ -33,13 +33,13 @@
              (assoc reference/column-defaults
                :column/name "Refy"
                :column/entity-key :thing/refy
-               :column/target-collection :things)
+               :column/target-collection :things
+               :column/back-reference :thing/back-refy)
              (assoc reference/column-defaults
                :column/name "Back Refy"
                :column/entity-key :thing/back-refy
                :column/target-collection :things
-               :column/back-reference :thing/refy
-               :column/read-only? true)]})
+               :column/back-reference :thing/refy)]})
 
 (defn reset-collections-fixture [f]
   (mount/start #'db/*collections)
@@ -53,7 +53,7 @@
 (use-fixtures :each reset-collections-fixture)
 
 (defn- init-things!
-  "Saves the things to the database, with the back references."
+  "Saves the things to the database, with both sides of their links."
   [entities]
   (db/init-collection! :things (->> {:things (into {} (map (juxt :entity/id identity)) entities)}
                                     (with-back-references (db/back-reference-fields {:things things-config}))
@@ -116,9 +116,7 @@
                                  "thing/numbery" "200"
                                  "thing/selecty" "Good"
                                  "thing/multiy" ["Foo" "Bar"]
-                                 "thing/refy" ["" "1" "2"]
-                                 ;; back references are read-only columns, so the form can't change them
-                                 "thing/back-refy" ["" "2"]})]
+                                 "thing/refy" ["" "1" "2"]})]
         (is (= {:entity/id "1"
                 :thing/texty "New"
                 :thing/numbery 200
@@ -184,6 +182,7 @@
         (is (= {:entity/id "1"
                 :thing/texty "New"
                 :thing/numbery 100
+                :thing/refy []
                 :thing/back-refy []}
                (db/get-by-id :things "1")))
         (is (.hasClass row "viewing"))
@@ -219,7 +218,7 @@
                    {:entity/id "3"
                     :thing/texty "Gazonk"}])
 
-    (testing "rows which no other rows refer to are deleted"
+    (testing "rows which are not linked to other rows are deleted"
       (is (= 200 (:status (delete! "3" {}))))
       (is (nil? (db/get-by-id :things "3"))))
 
@@ -228,14 +227,24 @@
         (is (= {:status 409
                 :headers {"Content-Type" "text/plain; charset=utf-8"
                           "Confirm-Delete" "true"}
-                :body (str "Other rows refer to this row:\n"
+                :body (str "Other rows are linked to this row:\n"
                            "- things \"Foo\"\n"
                            "\n"
-                           "Delete it, and remove the references to it?")}
+                           "Delete it, and remove the links to it?")}
                response))
         (is (some? (db/get-by-id :things "2")))))
 
-    (testing "after the confirmation, the row and the references to it are deleted"
+    (testing "rows which refer to other rows need a confirmation too, because the other rows change"
+      (let [response (delete! "1" {})]
+        (is (= 409 (:status response)))
+        (is (= (str "Other rows are linked to this row:\n"
+                    "- things \"Bar\"\n"
+                    "\n"
+                    "Delete it, and remove the links to it?")
+               (:body response)))
+        (is (some? (db/get-by-id :things "1")))))
+
+    (testing "after the confirmation, the row and its links are deleted"
       (is (= 200 (:status (delete! "2" {:confirm "true"}))))
       (is (nil? (db/get-by-id :things "2")))
       (is (= [] (:thing/refy (db/get-by-id :things "1")))))
@@ -373,7 +382,7 @@
                                                            :create " Qux "
                                                            "thing/refy" ["" "2"]})]
         (testing "creates the target entity with the label"
-          (is (= {:entity/id "4", :thing/texty "Qux", :thing/back-refy ["1"]}
+          (is (= {:entity/id "4", :thing/texty "Qux", :thing/refy [], :thing/back-refy ["1"]}
                  (db/get-by-id :things "4"))))
 
         (testing "saves the reference to it"
@@ -450,13 +459,15 @@
             :thing/numbery 123
             :thing/selecty ""
             :thing/multiy []
-            :thing/refy []}
+            :thing/refy []
+            :thing/back-refy []}
            (spreadsheet/normalize-entity things-config {:entity/id "1"
                                                         :thing/texty nil
                                                         :thing/numbery "123"
                                                         :thing/selecty nil
                                                         :thing/multiy nil
-                                                        :thing/refy nil}))))
+                                                        :thing/refy nil
+                                                        :thing/back-refy nil}))))
 
   (testing "keeps the values which are already normalized"
     (let [entity {:entity/id "1"
@@ -464,21 +475,26 @@
                   :thing/numbery 123
                   :thing/selecty "Good"
                   :thing/multiy ["Foo" "Bar"]
-                  :thing/refy ["2" "3"]}]
+                  :thing/refy ["2" "3"]
+                  :thing/back-refy ["3"]}]
       (is (= entity (spreadsheet/normalize-entity things-config entity)))))
 
   (testing "doesn't change read-only columns or unknown fields"
-    (is (= {:entity/id "1"
-            :thing/back-refy nil
-            :thing/unknown nil
-            :thing/texty ""
-            :thing/numbery nil
-            :thing/selecty ""
-            :thing/multiy []
-            :thing/refy []}
-           (spreadsheet/normalize-entity things-config {:entity/id "1"
-                                                        :thing/back-refy nil
-                                                        :thing/unknown nil}))))
+    (let [config (update things-config :columns conj {:column/name "Read-only"
+                                                      :column/entity-key :thing/read-only
+                                                      :column/read-only? true})]
+      (is (= {:entity/id "1"
+              :thing/read-only nil
+              :thing/unknown nil
+              :thing/texty ""
+              :thing/numbery nil
+              :thing/selecty ""
+              :thing/multiy []
+              :thing/refy []
+              :thing/back-refy []}
+             (spreadsheet/normalize-entity config {:entity/id "1"
+                                                   :thing/read-only nil
+                                                   :thing/unknown nil})))))
 
   (testing "keeps the order of lists"
     (let [entity {:entity/id "1"

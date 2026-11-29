@@ -37,13 +37,11 @@
     (str target-id)))
 
 (defn- fields
-  "The entity's fields to describe: the columns with an entity key, except
-   back references which are not stored, and then the other keys."
+  "The entity's fields to describe: the columns with an entity key, and
+   then the other keys. Both sides of a link are described."
   [config old-entity new-entity]
   (let [columns (filter :column/entity-key (:columns config))
-        ;; Back references are described by the changes of their forward references
         column-keys (set (map :column/entity-key columns))
-        columns (remove :column/back-reference columns)
         other-keys (->> (concat (keys old-entity) (keys new-entity))
                         (remove column-keys)
                         (remove #{:entity/id})
@@ -95,8 +93,7 @@
 
 (defn entity-changes
   "Returns the changes between the before and after collections as data.
-   Only the stored fields are described, not back references. The values
-   of reference fields are the labels of the target entities."
+   The values of reference fields are the labels of the target entities."
   [configs before after]
   (->> (db/changed-entities before after)
        (keep (fn [[collection-key entity-id]]

@@ -56,11 +56,13 @@
              (assoc reference/column-defaults
                :column/name "Base Games"
                :column/entity-key :purchase/base-games
-               :column/target-collection :games)
+               :column/target-collection :games
+               :column/back-reference :game/purchases)
              (assoc reference/column-defaults
                :column/name "DLCs"
                :column/entity-key :purchase/dlcs
-               :column/target-collection :dlcs)
+               :column/target-collection :dlcs
+               :column/back-reference :dlc/purchases)
              {:column/name "Bundle Name"
               :column/entity-key :purchase/bundle-name}]})
 

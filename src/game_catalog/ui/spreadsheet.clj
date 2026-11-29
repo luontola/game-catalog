@@ -332,47 +332,47 @@
       (html/response (edit-row config entity focus-index)))))
 
 (defn- confirm-delete-response
-  "Asks the user to confirm deleting a row which other rows refer to.
+  "Asks the user to confirm deleting a row which is linked to other rows.
    The frontend sends the request again with confirm=true."
-  [config referring-entities]
+  [config linked-entities]
   (let [collections @db/*collections]
-    (-> (error-response 409 (str "Other rows refer to this row:\n"
-                                 (->> referring-entities
+    (-> (error-response 409 (str "Other rows are linked to this row:\n"
+                                 (->> linked-entities
                                       (map (fn [{:keys [collection-key entity-id]}]
                                              (str "- " (change-description/entity-description (:target-configs config) collections collection-key entity-id))))
                                       (str/join "\n"))
-                                 "\n\nDelete it, and remove the references to it?"))
+                                 "\n\nDelete it, and remove the links to it?"))
         (response/header "Confirm-Delete" "true"))))
 
 (defn delete-row-handler
-  "Deletes the row. If other rows refer to it, the request must have
-   confirm=true, and the references to it are removed too."
+  "Deletes the row. If it is linked to other rows, the request must have
+   confirm=true, and the links are removed from the other rows too."
   [config]
   (fn [request]
     (let [collection-key (:collection-key config)
           entity-id (get-in request [:path-params :entity-id])
           confirmed? (= "true" (get-in request [:params :confirm]))]
       ;; The checks are in the same transaction as the delete, so that no other
-      ;; request can add a reference to the entity between them
+      ;; request can add a link to the entity between them
       (db/transact!
         (fn []
           (let [entity (db/get-by-id collection-key entity-id)
-                referring-entities (when entity
-                                     (reference/referring-entities config entity-id))]
+                linked-entities (when entity
+                                  (reference/linked-entities config entity-id))]
             (cond
               (nil? entity)
               (row-not-found)
 
-              (and (seq referring-entities)
+              (and (seq linked-entities)
                    (not confirmed?))
-              (confirm-delete-response config referring-entities)
+              (confirm-delete-response config linked-entities)
 
               :else
               (do
                 (db/delete! collection-key entity-id)
                 (log/info (str "Deleted " (name collection-key) " " entity-id)
-                          (if (seq referring-entities)
-                            (str "and the references from " (pr-str (mapv (juxt :collection-key :entity-id) referring-entities)))
+                          (if (seq linked-entities)
+                            (str "and the links to " (pr-str (mapv (juxt :collection-key :entity-id) linked-entities)))
                             ""))
                 (http-response/ok "")))))))))
 

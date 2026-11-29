@@ -25,16 +25,18 @@
        ~@body)))
 
 (defn with-back-references
-  "Returns the collections with their back reference fields computed from
-   the forward references, sorted by ID. For setting up consistent test data."
+  "Returns the collections with the missing side of each link added, so that
+   test data can list a link on one side only. The added IDs go to the end,
+   sorted by ID."
   [fields collections]
-  (reduce (fn [result {:keys [collection-key field source-collection source-field]}]
+  (reduce (fn [result {:keys [collection-key field target-collection back-reference-field]}]
             (update result collection-key
-                    update-vals (fn [target]
-                                  (assoc target field (->> (vals (get collections source-collection))
-                                                           (filter #(some #{(:entity/id target)} (get % source-field)))
-                                                           (map :entity/id)
-                                                           (sort)
-                                                           (vec))))))
+                    update-vals (fn [entity]
+                                  (let [listed (vec (get entity field))
+                                        referring (->> (vals (get collections target-collection))
+                                                       (filter #(some #{(:entity/id entity)} (get % back-reference-field)))
+                                                       (map :entity/id)
+                                                       (sort))]
+                                    (assoc entity field (into listed (remove (set listed) referring)))))))
           collections
           fields))

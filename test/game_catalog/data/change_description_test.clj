@@ -20,12 +20,7 @@
                        :column/entity-key :thing/tags}
                       {:column/name "Widgets"
                        :column/entity-key :thing/widgets
-                       :column/target-collection :widgets}
-                      {:column/name "Gizmos"
-                       :column/entity-key :thing/gizmos
-                       :column/target-collection :gizmos
-                       :column/back-reference :gizmo/thing
-                       :column/read-only? true}]}
+                       :column/target-collection :widgets}]}
    :widgets {:collection-key :widgets
              :entity-name "Widget"
              :reference-label :widget/name
@@ -165,17 +160,18 @@
          (message (collections)))))
 
 (deftest back-reference-test
-  (testing "back reference fields are not described, because their forward references are"
-    (is (nil? (message (collections (assoc thing :thing/gizmos ["g1"]))
-                       (collections (assoc thing :thing/gizmos ["g1" "g2"])))))
-    (is (= (str "Thing \"Gazonk\": deleted\n"
-                "\n"
-                "Thing \"Gazonk\": deleted\n"
-                "- Name was \"Gazonk\"\n"
-                "- Tags removed \"Red\", \"Green\"\n"
-                "- Widgets removed \"Foo\"")
-           (message (collections (assoc thing :thing/gizmos ["g1"]))
-                    (collections))))))
+  (testing "both sides of a link are described"
+    (let [configs (update-in configs [:widgets :columns] conj {:column/name "Things"
+                                                               :column/entity-key :widget/things
+                                                               :column/target-collection :things
+                                                               :column/back-reference :thing/widgets})
+          before (-> (collections thing)
+                     (assoc-in [:widgets "w1" :widget/things] ["t1"]))
+          after (-> (collections (assoc thing :thing/widgets ["w1" "w2"]))
+                    (assoc-in [:widgets "w1" :widget/things] ["t1"])
+                    (assoc-in [:widgets "w2" :widget/things] ["t1"]))]
+      (is (= "Thing \"Gazonk\": Widgets added \"Bar\"; Widget \"Bar\": Things added \"Gazonk\""
+             (first (str/split-lines (change-description/commit-message configs before after))))))))
 
 (deftest many-fields-test
   (testing "the subject has the field names, and the body has the changes"

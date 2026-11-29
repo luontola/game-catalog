@@ -21,24 +21,24 @@
                           (assoc reference/column-defaults
                             :column/name "Refs"
                             :column/entity-key :thing/refs
-                            :column/target-collection :things)
+                            :column/target-collection :things
+                            :column/back-reference :thing/referred-by)
                           (assoc reference/column-defaults
                             :column/name "Ref"
                             :column/entity-key :thing/ref
                             :column/target-collection :things
+                            :column/back-reference :thing/ref-of
                             :column/max-values 1)
                           (assoc reference/column-defaults
                             :column/name "Referred By"
                             :column/entity-key :thing/referred-by
                             :column/target-collection :things
-                            :column/back-reference :thing/refs
-                            :column/read-only? true)
+                            :column/back-reference :thing/refs)
                           (assoc reference/column-defaults
                             :column/name "Ref Of"
                             :column/entity-key :thing/ref-of
                             :column/target-collection :things
-                            :column/back-reference :thing/ref
-                            :column/read-only? true)]}]
+                            :column/back-reference :thing/ref)]}]
     (assoc config :target-configs {:things config})))
 
 (defn things-page-handler [_request]
@@ -250,13 +250,13 @@
                 (.setState WaitForSelectorState/DETACHED))))
 
 (deftest confirm-delete-test
-  (testing "deleting a row which other rows refer to asks for a confirmation"
+  (testing "deleting a row which other rows are linked to asks for a confirmation"
     (let [message (answer-next-dialog! false)]
       (delete-row! "Bravo")
-      (is (= (str "Other rows refer to this row:\n"
+      (is (= (str "Other rows are linked to this row:\n"
                   "- things \"Alfa\"\n"
                   "\n"
-                  "Delete it, and remove the references to it?")
+                  "Delete it, and remove the links to it?")
              (wait-for-dialog message)))))
 
   (testing "cancel: the row stays, and there is no error"
@@ -545,7 +545,7 @@
       (wait-for-picker-closed)
       (.waitFor (.locator refs-cell "[reference-item]:has-text('Delta Doe')"))
       (is (= ["Bravo×" "Charlie×" "Delta Doe×"] (vec (.allTextContents (.locator refs-cell "[reference-item]")))))
-      (is (= {:entity/id "5", :thing/name "Delta Doe", :thing/referred-by ["1"], :thing/ref-of []} (db/get-by-id :things "5")))
+      (is (= {:entity/id "5", :thing/name "Delta Doe", :thing/refs [], :thing/ref [], :thing/referred-by ["1"], :thing/ref-of []} (db/get-by-id :things "5")))
       (is (has-focus-soon? (button refs-cell "Add")) (browser/focused-element))
       (is (= {:thing/refs ["2" "3" "5"]} (wait-for-saved {:thing/refs ["2" "3" "5"]}))
           "saves the reference to the created entity"))
@@ -758,3 +758,28 @@
       (is (= ["Bravo×"] (pill-texts refs-cell)))
       (is (= ["2"] (:thing/refs (db/get-by-id :things "1")))
           "opening the picker saves the row, and it must not add the removed reference back"))))
+
+(deftest link-from-the-other-side-test
+  (.click (browser/locator "td:text-is('Delta')"))
+  (press! "ArrowRight")
+  (press! "ArrowRight")
+  (press! "ArrowRight")
+  (press! "Enter")
+  (wait-for-edit-mode)
+  (let [row (browser/locator "tr.editing")
+        referred-by-cell (.locator row ":scope > td.column-reference >> nth=2")]
+
+    (testing "picking a row in the back reference column links the rows"
+      (is (has-focus-soon? (button referred-by-cell "Add")) (browser/focused-element))
+      (press! "Enter")
+      (wait-for-picker-open)
+      (.click (browser/locator ".reference-picker[open] tr[data-entity-id='1']"))
+      (wait-for-picker-closed)
+      (is (= ["Alfa×"] (pill-texts referred-by-cell)))
+      (is (= ["1"] (:thing/referred-by (db/get-by-id :things "4")))))
+
+    (testing "the other row refers to it at the end of its list"
+      (is (= {:thing/refs ["2" "3" "4"]} (wait-for-saved {:thing/refs ["2" "3" "4"]})))
+      (browser/navigate! "/things")
+      (is (= "Bravo, Charlie, Delta"
+             (.textContent (browser/locator "tr[id='1'] > td.column-reference >> nth=0")))))))
